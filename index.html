@@ -1001,7 +1001,7 @@ tr:hover td{background:var(--bg)}
 <script>
 
 // ============== VERSIÓN Y AVISO DE ACTUALIZACIÓN (v1.0656) ==============
-const APP_VERSION='v1.0721';
+const APP_VERSION='v1.0722';
 const _UPD_GRACIA_MIN=5;           // minutos de aviso antes de bloquear la pantalla
 let _updNuevaVersion=null;
 let _updDesde=null;                // cuándo apareció el aviso
@@ -2875,8 +2875,36 @@ function addHist(tipo,desc,cid){
 }
 // ── Lista 1: ICC mensual individual (registro de cada mes publicado por INDEC) ──
 function loadIccMensual(){
-  try{ const s=_lsGet(dKey('iccMensual')); if(s) return JSON.parse(s); }catch(e){}
+  try{ const s=_lsGet(dKey('iccMensual')); if(s) return _sinIccImposibles(JSON.parse(s)); }catch(e){}
   return [];
+}
+// v1.0722: un ICC no puede estar anotado ANTES de que empiece su mes (el "ICC de Diciembre" lo publica el INDEC a
+// mediados de diciembre). Uno así es falso: el 30/11/2026 la app anotó sola "Diciembre 2026 = 2,5%" copiando el de
+// diciembre 2025. Se ignora al leer y _limpiarIccImposibles lo borra de esta compu y de la nube al entrar.
+// 6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse
+function _iccImposible(e){
+  if(!e||!e.mesKey||!e.ts) return false;
+  const p=String(e.mesKey).split('-'); const a=parseInt(p[0],10), m=parseInt(p[1],10);
+  if(!(a>0)||!(m>=1&&m<=12)) return false;
+  const t=new Date(e.ts).getTime();
+  return !isNaN(t) && t<new Date(a,m-1,1).getTime();
+}
+// 6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse
+function _sinIccImposibles(lista){
+  const arr=Array.isArray(lista)?lista:(lista&&typeof lista==='object'?Object.values(lista):[]);
+  return arr.filter(e=>e&&!_iccImposible(e));
+}
+// 6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse
+function _limpiarIccImposibles(){
+  let crudo=null;
+  try{ crudo=JSON.parse(_lsGet(dKey('iccMensual'))||'null'); }catch(e){ return 0; }
+  if(!crudo||typeof crudo!=='object') return 0;
+  const arr=Array.isArray(crudo)?crudo:Object.values(crudo);
+  const malos=arr.filter(e=>e&&_iccImposible(e));
+  if(!malos.length) return 0;
+  saveIccMensual(_sinIccImposibles(arr));
+  console.warn('v1.0722: ICC falsos borrados de la Lista 1:',malos.map(e=>e.mesKey+' = '+e.pct+'%').join(', '));
+  return malos.length;
 }
 function saveIccMensual(arr){
   _lsSet(dKey('iccMensual'),JSON.stringify(arr));
@@ -2905,7 +2933,7 @@ function trimestreCompletoEnLista1(mesIdx, anio){
     let m=mesIdx-i, a=anio;
     if(m<0){m+=12;a--;}
     if(!getIccMensual(m,a)){
-      const h=getIccDeHistorial(m);
+      const h=getIccDeHistorial(m,a);   // v1.0722: del mismo año (antes agarraba el del año pasado)
       const p=h?Number(h.pct):NaN;
       if(!isNaN(p)&&p>0) registrarIccMensual(m,a,p);
     }
@@ -16901,23 +16929,30 @@ function getTrimestreMeses(mesPublicacion){
 }
 
 // 6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse
-function getIccDeHistorial(mes0indexed){
-  // Find an ICC entry in history that was applied for this month (0-indexed)
+function getIccDeHistorial(mes0indexed, anio){
+  // El ICC aplicado de ESE mes y ESE año (Lista 2). v1.0722: antes miraba solo el nombre del mes ("Diciembre") y en
+  // diciembre 2026 tomó el de diciembre 2025 (2,5%) como si fuera de este año.
+  if(!(anio>0)) return null;
   const icc = loadICC();
-  const mesNombre = MESES[mes0indexed];
-  return icc.find(x => x.mes && x.mes.startsWith(mesNombre)) || null;
+  const mesKey = anio+'-'+String(mes0indexed+1).padStart(2,'0');
+  const mesNombre = MESES[mes0indexed]+' '+anio;
+  return icc.find(x => x && (x.mesKey===mesKey || String(x.mes||'').trim()===mesNombre)) || null;
 }
 
-function renderTrimestreMeses(mesPublicacion, pctActualFromFetch){
+function renderTrimestreMeses(mesPublicacion, pctActualFromFetch, anio){
   const mesesTri = getTrimestreMeses(mesPublicacion);
   const hoy = new Date();
   const dia = hoy.getDate();
+  // v1.0722: cada mes del trimestre con SU año (con enero, noviembre y diciembre son del año anterior)
+  if(!(anio>0)) anio = getMesOperativoICC().anio;
+  // v1.0722: si el mes todavía no empezó (ej. el 30/11 con diciembre como mes operativo), su ICC no salió
+  const adelantado = (anio*12+mesPublicacion) > (hoy.getFullYear()*12+hoy.getMonth());
   let pcts = [];
   let allDone = true;
   
   const cards = mesesTri.map((m, idx) => {
     const esActual = idx === 2;
-    const histEntry = getIccDeHistorial(m);
+    const histEntry = getIccDeHistorial(m, m>mesPublicacion ? anio-1 : anio);
     let pct = null;
     let estado = '';
     let label = '';
@@ -16931,7 +16966,7 @@ function renderTrimestreMeses(mesPublicacion, pctActualFromFetch){
         pct = pctActualFromFetch;
         estado = 'current ready';
         label = 'Listo para aplicar';
-      } else if(dia >= 20){
+      } else if(dia >= 20 && !adelantado){
         estado = 'current';
         label = 'Pendiente — buscá en INDEC';
         allDone = false;
@@ -17008,7 +17043,7 @@ function getMesOperativoICC(){
   const calVal=hoy.getFullYear()*12+hoy.getMonth();
   if(best<0) return {mesIdx:hoy.getMonth(), anio:hoy.getFullYear(), atrasado:false};
   const next=best+1;
-  return {mesIdx:next%12, anio:Math.floor(next/12), atrasado: next<calVal};
+  return {mesIdx:next%12, anio:Math.floor(next/12), atrasado: next<calVal, adelantado: next>calVal};   // v1.0722: adelantado = su mes todavía no empezó
 }
 getMesOperativoICC.__a="6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse";
 
@@ -17022,12 +17057,12 @@ function renderIccStatus(){
   const info = ICC_MAP[mesIdx];
   const yaAplicado = loadICC().some(i=>i.mes===mesActual+' '+mesOp.anio);
   // Si estamos atrasados (mes operativo < mes calendario), el INDEC ya publicó — no bloquear por día 20
-  const esperandoPublicacion = (dia < 20) && !mesOp.atrasado;
+  const esperandoPublicacion = mesOp.adelantado || ((dia < 20) && !mesOp.atrasado);   // v1.0722: si su mes no empezó, el ICC no salió
   const icc = loadICC();
   const el = document.getElementById('icc-status-box');
 
   // Render trimestre cards first
-  renderTrimestreMeses(mesIdx, null);
+  renderTrimestreMeses(mesIdx, null, mesOp.anio);
 
   let estadoHtml = '';
   if(esperandoPublicacion){
@@ -17035,7 +17070,7 @@ function renderIccStatus(){
       <div style="font-size:28px">🕐</div>
       <div>
         <div style="font-weight:700;font-size:15px">Esperando publicación del INDEC</div>
-        <div style="font-size:13px;color:var(--text2);margin-top:3px">Hoy es <strong>${dia} de ${mesActual}</strong>. El INDEC publica después del día 20.</div>
+        <div style="font-size:13px;color:var(--text2);margin-top:3px">${mesOp.adelantado ? `Hoy es <strong>${dia} de ${MESES[hoy.getMonth()]}</strong>. El ICC de <strong>${mesActual}</strong> lo publica el INDEC después del 20 de ${mesActual}.` : `Hoy es <strong>${dia} de ${mesActual}</strong>. El INDEC publica después del día 20.`}</div>
         <div style="font-size:13px;color:var(--text2);margin-top:2px">Al publicarse se completa el trimestre y se actualizan los montos de <strong>${info.aumentaEn}</strong> — planilla <strong>${info.planillaNombre}</strong>.</div>
       </div></div>`;
   } else if(yaAplicado){
@@ -17179,7 +17214,7 @@ function simularICC(){
     const reg=getIccMensual(m,a);
     if(reg) return {pct:Number(reg.pct)};
     // si no está registrado, intento leerlo del histórico (sin registrar)
-    const h=(typeof getIccDeHistorial==='function')?getIccDeHistorial(m):null;
+    const h=(typeof getIccDeHistorial==='function')?getIccDeHistorial(m,a):null;   // v1.0722: con su año
     if(h && Number(h.pct)>0) return {pct:Number(h.pct)};
     return null;
   });
@@ -17316,7 +17351,7 @@ function autoDetectarPlanilla(){
     planillaVal: info.planillaVal,
     planillaNombre: info.planillaNombre,
     mesAplicacion: info.aumentaEn,
-    autoDetectado: dia >= 20 || mesOp.atrasado
+    autoDetectado: (dia >= 20 && !mesOp.adelantado) || mesOp.atrasado
   };
 }
 
@@ -17388,7 +17423,7 @@ function buscarICCIndec(){
     const _cfOk=cierreFinalOkParaICC();
     if(_cfOk){ applyBtn.disabled=false; applyBtn.style.opacity='1'; applyBtn.style.cursor='pointer'; applyBtn.title=''; }
     else { applyBtn.disabled=true; applyBtn.style.opacity='0.4'; applyBtn.style.cursor='not-allowed'; applyBtn.title='🔒 Primero hacé el cierre final'; }
-    const triInfo=renderTrimestreMeses(mesActualIdx,pct);
+    const triInfo=renderTrimestreMeses(mesActualIdx,pct,anioActual);
     const totalStr=triInfo.total!==null?' · Trimestre total: <strong>'+triInfo.total.toFixed(2)+'%</strong>':'';
     if(triInfo.total) applyBtn.dataset.totalTri=triInfo.total.toFixed(2);
     msg.innerHTML=_cfOk
@@ -19129,6 +19164,8 @@ async function _cargaInicialNube(opts){
   if(fbLotesLibres) _lsSet(dKey('lotesLibresE123'), JSON.stringify(fbLotesLibres));
   if(fbLotesCerts) _lsSet(dKey('lotesCerts'), JSON.stringify(fbLotesCerts));
   if(fbIccMensual) _lsSet(dKey('iccMensual'), JSON.stringify(fbIccMensual));
+  // v1.0722: si la nube trae un ICC anotado antes de su mes (falso), se borra de esta compu y de la nube
+  setTimeout(()=>{ try{ _limpiarIccImposibles(); }catch(e){} }, 5000);
   if(fbHitos) localStorage.setItem('fj_hitos_respaldo', JSON.stringify(fbHitos));
   console.log('Firebase data loaded');
   if(!sinOyentes){
