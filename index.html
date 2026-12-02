@@ -1001,7 +1001,7 @@ tr:hover td{background:var(--bg)}
 <script>
 
 // ============== VERSIÓN Y AVISO DE ACTUALIZACIÓN (v1.0656) ==============
-const APP_VERSION='v1.0722';
+const APP_VERSION='v1.0723';
 const _UPD_GRACIA_MIN=5;           // minutos de aviso antes de bloquear la pantalla
 let _updNuevaVersion=null;
 let _updDesde=null;                // cuándo apareció el aviso
@@ -1945,6 +1945,19 @@ function refiEstado(c){
 // Lo que se cobra de refinanciación si no se elige otra cosa: 1 cuota si debe alguna (lo normal), si no 0.
 // v1.0692: si quedó una cuota de refi a medias y ya debe la siguiente, por defecto se cobran las dos (lo que falta + la del mes)
 function refiACobrar(c){ const e=refiEstado(c); const cant=(e.activa&&e.debe>0)?((e.debe>1&&refiYaPagado(c)>0)?2:1):0; return {cant, monto:refiMontoDe(c,cant), e}; }
+// v1.0723: las cuotas de refinanciación de los meses de MORA que se cobran (Marcos: "necesito pagar la de noviembre con su
+// respectivo interés + la cuota de refinanciación"). La cuota k de la refi es del mes refiInicio+(k-refiPrimera): cuenta
+// los meses elegidos que tienen su cuota de refi sin pagar (desde la próxima hasta la del mes pasado). Sin mes de inicio: 0.
+// 6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse
+function refiDeMesesMora(c, meses){
+  const e=refiEstado(c); if(!e.activa||e.debe<=0) return 0;
+  const ini=_mesKeyNum(c.refiInicio); if(ini===null) return 0;
+  const primera=Math.max(1,Number(c.refiPrimera)||1), hoy=_mesOpNum();
+  const desde=ini+(e.proxima-primera), hasta=Math.min(hoy-1, ini+(e.total-primera));
+  if(hasta<desde) return 0;
+  const n=(meses||[]).filter(m=>{ const k=(Number(m.anio)||0)*12+(Number(m.mes)||0); return k>=desde&&k<=hasta; }).length;
+  return Math.min(n, e.debe, e.quedan);
+}
 // v1.0708: la marca de refinanciación en la lista de Clientes, para ver esos lotes a simple vista (la cuota que sigue, o ✓ si terminó).
 // 6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse
 function _refiBadge(c){
@@ -5149,6 +5162,13 @@ function _refrescarTrasDesmarcarMora(){
 function _refDeEntradaMora(e){
   return {id:e.id,ts:e.ts,mesNombre:e.mesNombre||'',numeroCuota:e.numeroCuota||0,esRefi:!!e.esRefi,esInteresMes:!!e.esInteresMes};
 }
+// v1.0723: si con ese cobro de mora se cobró refinanciación (misma hora), vuelve a quedar pendiente.
+// 6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse
+function _revertirRefiDeMora(st, cid, tsList){
+  const c=st.data.find(x=>x.id===cid); if(!c) return 0;
+  let n=0; [...new Set(tsList||[])].forEach(ts=>{ n+=_revertirRefiCobro(c, ts)||0; });
+  return n;
+}
 // Botón "↩ Desmarcar" de una fila de la Caja de Mora: desmarca SOLO esa cuota.
 function desmararPagoMoraCaja(btn){
   const d=btn.dataset;
@@ -5158,6 +5178,7 @@ function desmararPagoMoraCaja(btn){
     const e=st.mora.find(p=>_mismaEntradaMora(p,ref));
     const r=_revertirCobroMoraEnEstado(st,ref);
     if(!r.ok){ alert('No se encontró ese cobro en la Caja de Mora (quizás ya se desmarcó).'); return; }
+    if(r.cuota) _revertirRefiDeMora(st, ref.id, [ref.ts]);   // v1.0723
     _reactivarSiDebeMora(st, ref.id);   // v1.0711
     _estadoMoraGuardar(st);
     addHist('mora','↩ Cobro de mora desmarcado — '+(e?e.mz+' Lote '+e.lote+' — '+(e.mesNombre||'')+' (cuota '+(e.numeroCuota||'?')+')':ref.id),ref.id);
@@ -5178,7 +5199,8 @@ function desmarcarTodasMoraCaja(btn){
   confirmarConClave(()=>{
     const st=_estadoMoraCargar();
     let n=0;
-    cand.forEach(e=>{ if(_revertirCobroMoraEnEstado(st,_refDeEntradaMora(e)).ok) n++; });
+    const _tsR=[]; cand.forEach(e=>{ const rr=_revertirCobroMoraEnEstado(st,_refDeEntradaMora(e)); if(rr.ok){ n++; if(rr.cuota) _tsR.push(e.ts); } });
+    _revertirRefiDeMora(st, cid, _tsR);   // v1.0723
     if(!n){ alert('No se pudo desmarcar ninguna cuota (quizás ya se habían desmarcado).'); return; }
     _reactivarSiDebeMora(st, cid);   // v1.0711
     _estadoMoraGuardar(st);
@@ -13029,7 +13051,8 @@ function _deshacerUltimoCobroMora(clienteId, esColab){
   // v1.0672: deshace UNA sola cuota (la última cobrada), no todas las que comparten la misma hora
   const ultimo=pagosCliente.filter(p=>p.ts===pagosCliente[0].ts).slice(-1)[0];
   const st=_estadoMoraCargar();
-  if(!_revertirCobroMoraEnEstado(st,_refDeEntradaMora(ultimo)).ok){alert('No se encontró ese cobro');return;}
+  const _rU=_revertirCobroMoraEnEstado(st,_refDeEntradaMora(ultimo)); if(!_rU.ok){alert('No se encontró ese cobro');return;}
+  if(_rU.cuota) _revertirRefiDeMora(st, clienteId, [ultimo.ts]);   // v1.0723
   _reactivarSiDebeMora(st, clienteId);   // v1.0711
   _estadoMoraGuardar(st);
 
@@ -13419,6 +13442,27 @@ function ctRefiCambiar(d){
   const el=document.getElementById('ct-refi'); if(el) el.outerHTML=_refiTodoHtml();
   admUpdateMoraPanelTodo();
 }
+// v1.0723: la refinanciación en "💰 Cobrar mora" (cuotas de meses anteriores): la de esos meses, con − / + para el admin.
+// 6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse
+function _refiMoraHtml(){
+  const s=_moraPanelState||{};
+  if(!s._soloMora||!s.refiActiva||!s.refiQuedan) return '<div id="mora-refi"></div>';
+  const cur=s.cur||'', n=s.refiCant||0;
+  const b=(d,dis)=>'<button type="button" onclick="moraRefiCambiar('+d+')" '+(dis?'disabled ':'')+'style="width:24px;height:24px;border-radius:6px;border:1.5px solid #c084fc;background:none;color:#c084fc;font-weight:800;cursor:'+(dis?'default':'pointer')+';opacity:'+(dis?'.35':'1')+'">'+(d<0?'−':'+')+'</button>';
+  return '<div id="mora-refi" style="background:rgba(192,132,252,.10);border:1.5px solid #c084fc;border-radius:var(--r);padding:12px;margin-bottom:10px;color:#c084fc">'
+    +'<div style="font-size:11px;font-weight:700;margin-bottom:4px">💠 REFINANCIACIÓN DE ESOS MESES (va a Ingresos Extras)</div>'
+    +'<div style="display:flex;justify-content:space-between;font-size:13px"><span>'+(n?_refiCuotasTxt(s.refiProxima,n,s.refiTotal):'No se cobra')+'</span><span style="font-weight:700">'+(n?'+'+fmtCur(_refiTodoMonto(),cur):'—')+'</span></div>'
+    +(s._esColab?'<div style="margin-top:6px;font-size:11px">':('<div style="display:flex;align-items:center;gap:6px;margin-top:6px;font-size:11px">'+b(-1,n<=0)+'<b style="min-width:14px;text-align:center">'+n+'</b>'+b(1,n>=s.refiQuedan)))
+    +'<span style="color:var(--text3)">cuota'+(n===1?'':'s')+' de '+fmtCur(s.refiUnit,cur)+(s.refiDebe?' · debe '+s.refiDebe+' en total':'')+(s.refiYa?' · ya pagó '+fmtCur(s.refiYa,cur)+' de la cuota '+s.refiProxima:'')+'</span></div>'
+    +'</div>';
+}
+// 6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse
+function moraRefiCambiar(d){
+  const s=_moraPanelState; if(!s||!s._soloMora) return;
+  s.refiCant=Math.max(0,Math.min((s.refiCant||0)+d, s.refiQuedan||0));
+  const el=document.getElementById('mora-refi'); if(el) el.outerHTML=_refiMoraHtml();
+  admUpdateMoraPanel();
+}
 function admUpdateMoraPanelTodo(){
   const totalMoraCapital=_moraPanelState.totalMonto||0;
   const totalMoraInteres=_moraPanelState.totalInteresAuto||0;
@@ -13509,7 +13553,11 @@ function cobrarAdmMora(clienteId){
   const totalMonto=seleccionadas.reduce((s,c)=>s+(c.monto||0),0);
   const totalInteresAuto=seleccionadas.reduce((s,c)=>s+(c.interes||0),0);
   const pct=totalMonto>0?Math.round(totalInteresAuto/totalMonto*100):0;
-  _moraPanelState={clienteId,seleccionadas,totalMonto,totalInteresAuto,cur};
+  // v1.0723: + la refinanciación de esos meses (el admin la cambia con − / +; desde la vista del colaborador va la que corresponde)
+  const _cRM=loadData().find(x=>x.id===clienteId)||{}, _eRM=refiEstado(_cRM);
+  const _s0=seleccionadas[0], _chkAdm=document.getElementById('adm-mora-chk-'+_s0.clienteId+'-'+_s0.anio+'-'+_s0.mes);
+  _moraPanelState={clienteId,seleccionadas,totalMonto,totalInteresAuto,cur,_soloMora:true,refiCant:refiDeMesesMora(_cRM,seleccionadas),refiUnit:_eRM.monto||0,refiQuedan:_eRM.quedan||0,refiProxima:_eRM.proxima||0,refiTotal:_eRM.total||0,refiDebe:_eRM.debe||0,refiActiva:!!_eRM.activa,refiYa:refiYaPagado(_cRM),_esColab:!(_chkAdm&&_chkAdm.checked)};
+  const _refiRM=_refiTodoMonto();
 
   const filasHtml=seleccionadas.map(c=>
     '<div style="display:flex;justify-content:space-between;font-size:12px;color:var(--text2);padding:3px 0">'+
@@ -13537,13 +13585,15 @@ function cobrarAdmMora(clienteId){
     '<div style="border-top:1px solid #fed7aa;margin-top:8px;padding-top:8px">'+
     '<div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:3px"><span>Capital</span><span style="font-weight:700">'+fmtCur(totalMonto,cur)+'</span></div>'+
     '<div style="display:flex;justify-content:space-between;font-size:13px"><span style="color:var(--red)">Interés mora</span><span id="mora-adm-panel-interes" style="color:var(--red);font-weight:700">'+'+ '+fmtCur(totalInteresAuto,cur)+'</span></div>'+
-    '<div style="display:flex;justify-content:space-between;font-size:15px;font-weight:800;border-top:1px solid #fed7aa;padding-top:6px;margin-top:4px"><span>Total</span><span id="mora-adm-panel-total" style="color:var(--acc3)">'+fmtCur(totalMonto+totalInteresAuto,cur)+'</span></div>'+
+    '<div id="mora-refi-linea" style="display:'+(_refiRM?'flex':'none')+';justify-content:space-between;font-size:13px;margin-top:3px;color:#c084fc"><span>💠 Refinanciación</span><span id="mora-refi-linea-monto" style="font-weight:700">+ '+fmtCur(_refiRM,cur)+'</span></div>'+
+    '<div style="display:flex;justify-content:space-between;font-size:15px;font-weight:800;border-top:1px solid #fed7aa;padding-top:6px;margin-top:4px"><span>Total</span><span id="mora-adm-panel-total" style="color:var(--acc3)">'+fmtCur(totalMonto+totalInteresAuto+_refiRM,cur)+'</span></div>'+
     '</div></div>'+
+    _refiMoraHtml()+   // v1.0723
     // v1.0641: tarjeta efectivo/vuelto (igual que Cobrar todo, pero solo mora)
     '<div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--r);padding:12px;margin-bottom:10px">'+
     '<div style="font-size:12px;font-weight:700;margin-bottom:8px">💵 Efectivo</div>'+
     '<div style="display:flex;gap:8px;margin-bottom:8px">'+
-    '<div style="flex:1"><label style="font-size:11px;color:var(--text2)">Entregó</label><input id="mora-ca-entrego" type="text" inputmode="numeric" value="'+fmtMiles(Math.round(totalMonto+totalInteresAuto))+'" oninput="window._moraEfectivoTocado=true;caFmtInput(this);moraSelCalcVuelto()" style="width:100%;box-sizing:border-box;padding:8px;border:1px solid var(--border2);border-radius:8px;background:var(--card);color:var(--text);font-size:14px"></div>'+
+    '<div style="flex:1"><label style="font-size:11px;color:var(--text2)">Entregó</label><input id="mora-ca-entrego" type="text" inputmode="numeric" value="'+fmtMiles(Math.round(totalMonto+totalInteresAuto+_refiRM))+'" oninput="window._moraEfectivoTocado=true;caFmtInput(this);moraSelCalcVuelto()" style="width:100%;box-sizing:border-box;padding:8px;border:1px solid var(--border2);border-radius:8px;background:var(--card);color:var(--text);font-size:14px"></div>'+
     '<div style="flex:1"><label style="font-size:11px;color:var(--text2)">Vuelto</label><input id="mora-ca-vuelto" type="text" inputmode="numeric" value="$0" oninput="window._moraEfectivoTocado=true;caFmtInput(this);moraSelCalcVuelto()" style="width:100%;box-sizing:border-box;padding:8px;border:1px solid var(--border2);border-radius:8px;background:var(--card);color:var(--text);font-size:14px"></div>'+
     '</div>'+
     '<div id="mora-ca-vuelto-live" style="font-size:12px;padding:6px 10px;border-radius:6px;background:var(--green-bg);color:var(--green);text-align:center">✓ Justo</div>'+
@@ -13565,7 +13615,7 @@ function cobrarAdmMora(clienteId){
     '<button onclick="cerrarMoraPanel()" style="width:100%;margin-top:8px;background:none;border:1px solid var(--border2);color:var(--text2);border-radius:var(--r);padding:9px;font-size:13px;font-weight:600;cursor:pointer">No cobré (cerrar)</button>'+
     '</div></div>';
   document.body.appendChild(ov);
-  window._moraSelTotal=totalMonto+totalInteresAuto;
+  window._moraSelTotal=totalMonto+totalInteresAuto+_refiRM;   // v1.0723
 }
 
 
@@ -13598,12 +13648,15 @@ function admUpdateMoraPanel(){
   const ie=document.getElementById('mora-adm-panel-interes');
   const te=document.getElementById('mora-adm-panel-total');
   if(ie) ie.textContent='+ '+fmtCur(interes,cur);
-  if(te) te.textContent=fmtCur(totalMonto+interes,cur);
+  const _rM=_refiTodoMonto();   // v1.0723: + la refinanciación de esos meses
+  const _rl=document.getElementById('mora-refi-linea'), _rlm=document.getElementById('mora-refi-linea-monto');
+  if(_rl) _rl.style.display=_rM?'flex':'none'; if(_rlm) _rlm.textContent='+ '+fmtCur(_rM,cur);
+  if(te) te.textContent=fmtCur(totalMonto+interes+_rM,cur);
   _moraPanelState.interesCustom=interes;
-  window._moraSelTotal=totalMonto+interes;
+  window._moraSelTotal=totalMonto+interes+_rM;
   // v1.0645: al cambiar el interés, ajustar también lo "Entregó" al nuevo total
   const eEl=document.getElementById('mora-ca-entrego');
-  if(eEl) eEl.value=fmtMiles(Math.round(totalMonto+interes));
+  if(eEl) eEl.value=fmtMiles(Math.round(totalMonto+interes+_rM));
   const vEl=document.getElementById('mora-ca-vuelto');
   if(vEl) vEl.value='$0';
   try{ moraSelCalcVuelto(); }catch(e){}
@@ -13615,7 +13668,7 @@ function admAplicarInteresMora(){
   const {totalMonto,interesCustom,cur}=_moraPanelState;
   const panel=document.getElementById('mora-adm-panel-manual');
   if(panel) panel.style.display='none';
-  try{ mostrarToastCobro('✓ Interés aplicado: '+fmtCur(interesCustom||0,cur)+' — Total '+fmtCur(totalMonto+(interesCustom||0),cur)+'. Ahora confirmá el cobro.'); }
+  try{ mostrarToastCobro('✓ Interés aplicado: '+fmtCur(interesCustom||0,cur)+' — Total '+fmtCur(totalMonto+(interesCustom||0)+_refiTodoMonto(),cur)+'. Ahora confirmá el cobro.'); }
   catch(e){ alert('✓ Interés aplicado. Ahora tocá "Confirmar cobro" para cobrar.'); }
 }
 
@@ -13637,7 +13690,8 @@ function admConfirmarMoraPanel(){
   const tipo=document.querySelector('input[name="mora-adm-panel-tipo"]:checked')?.value||'auto';
   const interes=_moraInteresElegido(totalMonto,totalInteresAuto);
   const selConInteres=_repartirInteresEnCuotas(seleccionadas, interes);   // v1.0678: cierra exacto al peso
-  const totalTotal=totalMonto+interes;
+  const _refiM=_refiTodoMonto();   // v1.0723: + la refinanciación de esos meses
+  const totalTotal=totalMonto+interes+_refiM;
   // v1.0641: leer entregó/vuelto → diferencia al saldo (SAF/SEC)
   const eEl=document.getElementById('mora-ca-entrego'), vEl=document.getElementById('mora-ca-vuelto');
   const entrego=(window._moraEfectivoTocado&&eEl)?caNum(eEl.value):totalTotal;
@@ -13650,7 +13704,7 @@ function admConfirmarMoraPanel(){
   const ejecutar=()=>{
     document.getElementById('mora-panel-overlay')?.remove();
     try{ _colabDesbloquearLista(); }catch(e){}   // v1.0712: cobrado con la clave del admin desde la vista del colaborador → destrabar
-    _ejecutarCobroAdmMora(_selEf,clienteId,(cur||''),totalTotal-_absI);
+    _ejecutarCobroAdmMora(_selEf,clienteId,(cur||''),totalTotal-_refiM-_absI,_refiM);
     if(dif!==0){
       const dataX=loadData(); const cX=dataX.find(x=>x.id===clienteId);
       if(cX){
@@ -13678,7 +13732,7 @@ function admConfirmarMoraPanel(){
 }
 
 
-function _ejecutarCobroAdmMora(seleccionadas, clienteId, cur, totalTotal){
+function _ejecutarCobroAdmMora(seleccionadas, clienteId, cur, totalTotal, refiMonto){
   const ts=new Date().toISOString();
   const fecha=new Date().toLocaleDateString('es-AR');
   const cuotasMoraAll=loadCuotasMora();
@@ -13696,6 +13750,9 @@ function _ejecutarCobroAdmMora(seleccionadas, clienteId, cur, totalTotal){
       if(cl.ca===c.numeroCuota && cl.ca<cl.ct) cl.ca=cl.ca+1;
     }
   });
+  // v1.0723: la refinanciación de esos meses → Ingresos Extras, con la MISMA hora que la mora (así "↩ Desmarcar" la deshace)
+  let _refiTxt='';
+  if(refiMonto>0){ const cR=dataAll.find(x=>x.id===clienteId); if(cR){ const rR=registrarRefiPago(cR,refiMonto,ts,fecha,'efectivo'); cR.refiProxima=rR.proxima; cR.refiParcial=rR.parcial; _refiTxt=' + 💠 refinanciación '+cur+fmtPeso(refiMonto); } }
   saveData(dataAll);saveCuotasMora(cuotasMoraAll);saveMora(mora);
   actualizarBadgeMora();
   addHist('mora','Cobro mora — '+seleccionadas[0].mz+' Lote '+seleccionadas[0].lote+' — '+seleccionadas.length+' cuota(s) — '+cur+fmtPeso(totalTotal),clienteId);
@@ -13704,7 +13761,7 @@ function _ejecutarCobroAdmMora(seleccionadas, clienteId, cur, totalTotal){
   // v1.0651: refrescar también el detalle del colaborador (si no, quedaba trabado en el marcado
   // de la cuota y había que actualizar la página a mano).
   try{ if(typeof renderDetColab==='function') renderDetColab(clienteId); }catch(e){}
-  setTimeout(()=>mostrarToastCobro(seleccionadas.length+' cuota'+(seleccionadas.length>1?'s':'')+' en mora cobrada'+(seleccionadas.length>1?'s':'')+' — '+cur+fmtPeso(totalTotal)),50);
+  setTimeout(()=>mostrarToastCobro(seleccionadas.length+' cuota'+(seleccionadas.length>1?'s':'')+' en mora cobrada'+(seleccionadas.length>1?'s':'')+' — '+cur+fmtPeso(totalTotal)+_refiTxt),50);
 }
 
 function limpiarMoraMesActual(){
