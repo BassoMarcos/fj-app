@@ -1001,7 +1001,7 @@ tr:hover td{background:var(--bg)}
 <script>
 
 // ============== VERSIÓN Y AVISO DE ACTUALIZACIÓN (v1.0656) ==============
-const APP_VERSION='v1.0723';
+const APP_VERSION='v1.0724';
 const _UPD_GRACIA_MIN=5;           // minutos de aviso antes de bloquear la pantalla
 let _updNuevaVersion=null;
 let _updDesde=null;                // cuándo apareció el aviso
@@ -9140,8 +9140,10 @@ function rellenarTransferencia(ts){
   if(!t){alert('No se encontró la transferencia.');return;}
   const pendiente=Math.max(0,(t.cuotaParte||0)-(t.rellenado||0));
   if(pendiente<=0){alert('Esta transferencia ya está rellenada por completo.');return;}
-  // Plata disponible en Ingresos (ingresos - gastos)
-  const extras=loadExtras();
+  // Plata disponible en Ingresos (ingresos - gastos), solo lo NO rendido: lo mismo que muestra el recuadro de Ingresos.
+  // v1.0724 (9/12/2026): antes sumaba también los rendidos (ya cerrados) y decía "No hay plata (−$493.000)" con +$50.000 en el recuadro.
+  // 6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse
+  const extras=loadExtras().filter(e=>!e.rendido);
   const disponible=extras.reduce((s,e)=>s+(e.tipo==='ingreso'?e.monto:-e.monto),0);
   if(disponible<=0){alert('❌ No hay plata disponible en Ingresos ('+fmtPeso(disponible)+').\n\nPrimero ingresá plata (por ejemplo con "Pasar 30% de mora a Ingresos" en la caja de mora).');return;}
   const maxRelleno=Math.min(pendiente,disponible);
