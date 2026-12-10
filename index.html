@@ -1001,7 +1001,7 @@ tr:hover td{background:var(--bg)}
 <script>
 
 // ============== VERSIÓN Y AVISO DE ACTUALIZACIÓN (v1.0656) ==============
-const APP_VERSION='v1.0724';
+const APP_VERSION='v1.0725';
 const _UPD_GRACIA_MIN=5;           // minutos de aviso antes de bloquear la pantalla
 let _updNuevaVersion=null;
 let _updDesde=null;                // cuándo apareció el aviso
@@ -2231,7 +2231,51 @@ function _parseAdelantoCuotas(c){
 }
 // 6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse
 function loadAdelantos(){try{const d=JSON.parse(_lsGet(dKey('adelantos'))||'[]');return d.map(a=>({...a,cuotas:_parseAdelantoCuotas(a.cuotas)}));}catch(e){return[];}}
-function saveAdelantos(d){_lsSet(dKey('adelantos'),JSON.stringify(d));sheetsSet('Adelantos',d);window._fbSet('adelantos',d).catch(e=>console.warn('FB adel error:',e));}
+function saveAdelantos(d){
+  // v1.0725: si la lista queda vacía a propósito (Limpiar, o se sacó el último), primero se anota la hora en la nube
+  const habia=(()=>{try{return (JSON.parse(_lsGet(dKey('adelantos'))||'[]')||[]).length;}catch(e){return 0;}})();
+  if(Array.isArray(d)&&!d.length&&habia) _marcarAdelantosVaciados();
+  _lsSet(dKey('adelantos'),JSON.stringify(d));sheetsSet('Adelantos',d);window._fbSet('adelantos',d).catch(e=>console.warn('FB adel error:',e));
+}
+// ══════ v1.0725 (10/12/2026): "LIMPIAR" ADELANTOS VALE PARA TODAS LAS COMPUS ══════
+// La nube guarda una lista vacía como "nada" y las compus no le hacen caso a la nube vacía (para no perder datos).
+// Por eso una compu que estaba cerrada cuando se limpió la caja se quedaba con su copia vieja y, en su próximo
+// adelanto, la volvía a subir entera: el 10/12 volvieron 3 adelantos de noviembre ya aprobados (16/11) y limpiados
+// (30/11). Ahora, cuando la app deja la lista vacía a propósito, anota la hora (adelantosVaciado); las otras compus,
+// al ver la lista vacía en la nube, sacan de su copia lo que se cargó ANTES de esa hora (o de la última limpieza).
+// Lo cargado después no se toca.
+// 6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse
+function _marcarAdelantosVaciados(){
+  const m={ts:new Date().toISOString(), version:APP_VERSION};
+  try{ m.compu=_dispId(); m.rol=_dispRol(); }catch(e){}
+  _lsSet(dKey('adelantosVaciado'),JSON.stringify(m));
+  window._fbSet('adelantosVaciado',m).catch(e=>console.warn('FB adelantosVaciado:',e));
+}
+// La nube tiene la caja de adelantos vacía: esta compu saca de su copia lo que ya se vació (no sube nada).
+// bk = respaldo de la última limpieza si ya se bajó (si no, se pide). Nunca tira error.
+// 6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse
+async function _adelantosVaciadosEnLaNube(bk){
+  try{
+    const hay=JSON.parse(_lsGet(dKey('adelantos'))||'[]')||[];
+    if(!Array.isArray(hay)||!hay.length) return 0;
+    const marca=await window._fbGet('adelantosVaciado');
+    if(bk===undefined) bk=await window._fbGet('adelantosBackup');
+    const corte=Math.max(Date.parse(marca&&marca.ts)||0, Date.parse(bk&&bk.ts)||0);
+    if(!corte) return 0;   // nadie la vació a propósito: no se toca nada
+    // Última mirada a la nube: si ya no está vacía (ej. "Deshacer limpieza" o un adelanto nuevo), no se toca nada.
+    // (desde acá no hay más esperas: nada puede cambiar la copia de esta compu en el medio)
+    const enLaNube=await window._fbGet('adelantos');
+    if(enLaNube && Object.keys(enLaNube).length) return 0;
+    const loc=JSON.parse(_lsGet(dKey('adelantos'))||'[]')||[];
+    if(!Array.isArray(loc)||!loc.length) return 0;
+    const quedan=loc.filter(a=>!(Date.parse(a&&a.ts)<corte));
+    if(quedan.length===loc.length) return 0;
+    _lsSet(dKey('adelantos'),JSON.stringify(quedan));
+    if(marca) _lsSet(dKey('adelantosVaciado'),JSON.stringify(marca));
+    try{ _fbRerender('balances'); }catch(e){}
+    return loc.length-quedan.length;
+  }catch(e){ console.warn('adelantos vaciados en la nube:',e); return 0; }
+}
 function loadAdelantosBackup(){try{return JSON.parse(_lsGet(dKey('adelantosBackup'))||'null');}catch(e){return null;}}
 function saveAdelantosBackup(obj){_lsSet(dKey('adelantosBackup'),JSON.stringify(obj));window._fbSet('adelantosBackup',obj).catch(e=>{});}
 
@@ -19202,6 +19246,7 @@ async function _cargaInicialNube(opts){
   if(fbBal) _lsSet(dKey('balances'), JSON.stringify(fbBal));
   if(fbIcc) _lsSet(dKey('icc'), JSON.stringify(fbIcc));
   if(fbAdel) _lsSet(dKey('adelantos'), JSON.stringify(fbAdel));
+  else await _adelantosVaciadosEnLaNube(fbAdelBk);   // v1.0725: la vaciaron mientras esta compu estaba cerrada
   if(fbAdelBk!==undefined) _lsSet(dKey('adelantosBackup'), JSON.stringify(fbAdelBk));
   if(fbPago) _lsSet(dKey('pagos'), JSON.stringify(fbPago));
   if(fbMoraReg) localStorage.setItem('fj_mora', JSON.stringify(fbMoraReg));
@@ -19314,7 +19359,10 @@ async function _cargaInicialNube(opts){
   window._fbListen('cuotasMora', (d) => { if(d){ _alarmaNubeVista.cuotasMora=false; localStorage.setItem('fj_cuotas_mora', JSON.stringify(d)); _fbRerender('mora'); } else _nubeVinoVacia('cuotasMora'); });
   window._fbListen('balances', (d) => { if(d){ _lsSet(dKey('balances'), JSON.stringify(d)); _fbRerender('balances'); } });
   window._fbListen('icc', (d) => { if(d) _lsSet(dKey('icc'), JSON.stringify(d)); });
-  window._fbListen('adelantos', (d) => { if(d){ _lsSet(dKey('adelantos'), JSON.stringify(d)); _fbRerender('balances'); } });
+  window._fbListen('adelantos', (d) => {
+    if(d){ _lsSet(dKey('adelantos'), JSON.stringify(d)); _fbRerender('balances'); }
+    else setTimeout(()=>{ _adelantosVaciadosEnLaNube(); }, 4000);   // v1.0725: la vaciaron (Limpiar) en otra compu
+  });
   window._fbListen('agrimensorLotes', (d) => { if(d){ _lsSet(dKey('agrimensorLotes'), JSON.stringify(d)); _fbRerender('balances'); } });
   window._fbListen('lotesLibresE123', (d) => { if(d){ _lsSet(dKey('lotesLibresE123'), JSON.stringify(d)); } });
   window._fbListen('lotesCerts', (d) => { if(d){ _lsSet(dKey('lotesCerts'), JSON.stringify(d)); } });
