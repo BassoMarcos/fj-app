@@ -1001,7 +1001,7 @@ tr:hover td{background:var(--bg)}
 <script>
 
 // ============== VERSIÓN Y AVISO DE ACTUALIZACIÓN (v1.0656) ==============
-const APP_VERSION='v1.0727';
+const APP_VERSION='v1.0728';
 const _UPD_GRACIA_MIN=5;           // minutos de aviso antes de bloquear la pantalla
 let _updNuevaVersion=null;
 let _updDesde=null;                // cuándo apareció el aviso
@@ -9583,15 +9583,46 @@ function _descontarMora30(quitadas){
   });
   if(toco) saveExtras(ex.filter(x=>!(x&&x.origen==='mora30'&&Array.isArray(x.moraRefs)&&!x.moraRefs.length&&(Number(x.monto)||0)<=0)));
 }
-// Saca el último cobro de mora de un lote (desmarcar pago) y descuenta su % de Ingresos si ya estaba pasado.
+// v1.0728 — Marcos (15/12/2026): "¿por qué se borró?". Al desmarcar el pago de E3-56, la app borró de la Caja de Mora
+// el cobro de su cuota atrasada del 10/12 (y su 30% de Ingresos): sacaba el ÚLTIMO registro del lote, fuera o no de ese pago.
+// Ahora "desmarcar" saca solo lo que generó ESE pago: el interés del mes o el cobro después de rendir el mes.
+// Un cobro de cuota atrasada nunca se toca desde "desmarcar".
+// ¿Es de este pago? Se registró con el pago (a la misma hora o después) o se movió al rendir el mes (guarda la hora del pago).
 // 6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse
-function _quitarUltimoMora(id){
+function _esDelPago(p, tsPago){
+  if(!p||!tsPago) return false;
+  if(p.pagoTs&&p.pagoTs===tsPago) return true;
+  const t=Date.parse(p.ts||''), t0=Date.parse(tsPago);
+  return !isNaN(t)&&!isNaN(t0)&&t>=t0-5000;
+}
+_esDelPago.__a="6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse";
+// Saca de la Caja de Mora lo que generó el pago que se desmarca y descuenta su % de Ingresos si ya estaba pasado.
+// Devuelve el registro que sacó (o null si ese pago no mandó nada a la Caja de Mora).
+// 6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse
+function _quitarUltimoMora(id, tsPago){
   const mora=loadMora();
-  const i=mora.map(p=>p.id).lastIndexOf(id);
-  const q=i>=0?mora.splice(i,1)[0]:null;
+  let i=-1;
+  for(let k=mora.length-1;k>=0;k--){
+    const p=mora[k];
+    if(p&&p.id===id&&(p.esInteresMes||p.postCierre)&&(!tsPago||_esDelPago(p,tsPago))){ i=k; break; }
+  }
+  if(i<0) return null;
+  const q=mora.splice(i,1)[0];
   saveMora(_vacioPermitido(mora));   // v1.0716: saca ese cobro (puede dejar la caja en 0)
   _descontarMora30([q]);
+  return q;
 }
+// Lotes de agrimensor: saca de su caja la cuota de ESE pago y el espejo de lo que salió de la Caja de Mora (misma hora).
+// Sin la hora del pago, como antes (el último registro del lote).
+// 6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse
+function _quitarAgrimensorDelPago(arr, id, tsPago, qMora){
+  if(!Array.isArray(arr)) return arr||[];
+  if(!tsPago) return _quitarUltimoDeLista(arr, id);
+  if(qMora){ const j=arr.findIndex(p=>p&&p.id===id&&p.esMora&&p.ts===qMora.ts); if(j>=0) arr.splice(j,1); }
+  for(let k=arr.length-1;k>=0;k--){ const p=arr[k]; if(p&&p.id===id&&!p.esMora&&_esDelPago(p,tsPago)){ arr.splice(k,1); break; } }
+  return arr;
+}
+_quitarAgrimensorDelPago.__a="6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse";
 
 // v1.0664: excluir/incluir un pago puntual de la Caja Física (no lo borra, solo lo saca del total)
 function toggleCFPago(key){
@@ -16345,22 +16376,24 @@ function desmarcarPagoAdmin(id){
     if(!c.pago){alert('Este cliente ya figura como pendiente');return;}
     
     // Restore full previous state
+    const _tsPago=c.pagoTs||null;   // v1.0728: la hora de ESTE pago, para no tocar otros cobros del lote
     c.pago=false;
     c.pagoTs=null;
-    
+
     // Remove from bal.abierto
     const bal=loadBalances();
     bal.abierto=_quitarUltimoDeLista(bal.abierto||[], id);
-    // Remove from agrimensores (solo el último)
-    bal.agrimensores=_quitarUltimoDeLista(bal.agrimensores||[], id);
+    // v1.0728: de la Caja de Mora, solo lo que generó ESTE pago (antes: el último registro del lote, aunque fuera
+    // el cobro de una cuota atrasada). Descuenta su % de Ingresos si ya estaba pasado.
+    const _qMora=_quitarUltimoMora(id,_tsPago);
+    // Agrimensores: la cuota de este pago y el espejo de lo que salió de la Caja de Mora
+    bal.agrimensores=_quitarAgrimensorDelPago(bal.agrimensores||[], id, _tsPago, _qMora);
     // Remove from cierres
     (bal.cierres||[]).forEach(ci=>{
       ci.pagos=(ci.pagos||[]).filter(p=>p.id!==id);
       ci.total=(ci.pagos||[]).reduce((s,p)=>s+(p.monto||0),0);
     });
 
-    // Remove from mora (solo el último registro, no todo el historial del cliente)
-    _quitarUltimoMora(id);   // v1.0706 (descuenta su % de Ingresos si ya estaba pasado)
     // Eliminar adelantos pendientes del cliente
     const adelantos=loadAdelantos();
     const adelantosRemovidos=adelantos.filter(a=>a.id===id&&a.estado==='pendiente').length;
@@ -19019,6 +19052,7 @@ marcarPago.__a="6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab ro
 function desmarcarPago(id){
   if(esNoCobrable(id)){ alert('Este lote es un préstamo: siempre figura como pago y no se puede desmarcar.'); return; }
   const data=loadData();const c=data.find(x=>x.id===id);if(!c)return;
+  const _tsPago=c.pagoTs||null;   // v1.0728: la hora de ESTE pago, para no tocar otros cobros del lote
   setPagoState(id,false);
   c.pago=false;c.pagoTs=null;
   // v1.0432: revertir el SAF/SEC (vuelto/diferencia) que había generado este cobro
@@ -19038,7 +19072,11 @@ function desmarcarPago(id){
   saveData(data);
   const bal=loadBalances();
   bal.abierto=_quitarUltimoDeLista(bal.abierto||[], id);
-  bal.agrimensores=_quitarUltimoDeLista(bal.agrimensores||[], id);
+  // v1.0728: de la Caja de Mora, solo lo que generó ESTE pago (antes: el último registro del lote, aunque fuera
+  // el cobro de una cuota atrasada). Descuenta su % de Ingresos si ya estaba pasado.
+  const _qMora=_quitarUltimoMora(id,_tsPago);
+  // Agrimensores: la cuota de este pago y el espejo de lo que salió de la Caja de Mora
+  bal.agrimensores=_quitarAgrimensorDelPago(bal.agrimensores||[], id, _tsPago, _qMora);
   (bal.cierres||[]).forEach(ci=>{
     ci.pagos=(ci.pagos||[]).filter(p=>p.id!==id);
     ci.total=(ci.pagos||[]).reduce((s,p)=>s+(p.monto||0),0);
@@ -19049,8 +19087,6 @@ function desmarcarPago(id){
   const _idxF=(bal.cajaFisica||[]).map(p=>p.id).lastIndexOf(id);
   if(_idxF>=0) bal.cajaFisica.splice(_idxF,1);
   saveBalances(_vacioPermitido(bal));   // v1.0716: saca ese cobro (puede dejar la caja en 0)
-  // Remove from mora
-  _quitarUltimoMora(id);   // v1.0706 (descuenta su % de Ingresos si ya estaba pasado)
   // Eliminar adelantos pendientes del cliente
   saveAdelantos(loadAdelantos().filter(a=>!(a.id===id&&a.estado==='pendiente')));
   if(document.getElementById('colab-detalle')&&document.getElementById('colab-detalle').style.display!=='none'){
