@@ -1001,7 +1001,7 @@ tr:hover td{background:var(--bg)}
 <script>
 
 // ============== VERSIÓN Y AVISO DE ACTUALIZACIÓN (v1.0656) ==============
-const APP_VERSION='v1.0726';
+const APP_VERSION='v1.0727';
 const _UPD_GRACIA_MIN=5;           // minutos de aviso antes de bloquear la pantalla
 let _updNuevaVersion=null;
 let _updDesde=null;                // cuándo apareció el aviso
@@ -7775,15 +7775,20 @@ function _guardarRegE4Ocultas(l){
 function borrarNotaRegE4(k){ const l=_regE4Ocultas(); if(!l.includes(k)) l.push(k); _guardarRegE4Ocultas(l); renderBalances('e4reg'); }
 function mostrarNotasRegE4(){ _guardarRegE4Ocultas([]); renderBalances('e4reg'); }
 borrarNotaRegE4.__a="6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse";
+// v1.0727 — Marcos: "no quiero que los intereses se mencionen ni se muestren". El registro (pantalla y hoja PDF)
+// no muestra el interés: no hay aclaración de interés y "Entregó" es lo que entregó para la cuota, sin el interés.
+// Los datos guardados no cambian (siguen teniendo el interés aparte); solo se deja de mostrar.
+// 6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse
+function _entregoRegE4(f){ return (f.entrego===null||f.entrego===undefined)?null:f.entrego-(Number(f.interes)||0); }
+_entregoRegE4.__a="6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse";
 // Las aclaraciones de un pago que no se borraron: [{k, txt}]. Las usan la pantalla y el PDF.
 // 6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse
 function _notasRegE4(f, ocultas){
   const din=n=>fmtCur(n,f.moneda==='USD'?'USD ':''), n=[];
   const add=(tipo,txt)=>{ const k=f.id+'|'+f.ts+'|'+tipo; if(!ocultas.has(k)) n.push({k,txt}); };
-  if(f.deMora) add('mora','Cuota atrasada de '+f.deMora+': entregó y vuelto no se guardan en la Caja de Mora, se muestra lo cobrado');
+  if(f.deMora) add('mora','Cuota atrasada de '+f.deMora+': la Caja de Mora no guarda entregó ni vuelto, se muestra el valor de la cuota');
   if(f.sinCaja) add('sincaja','Marcado como pagado sin registro en la Caja Física');
   if(f.transferido) add('transf','Transferencia '+din(f.transferido)+' + 21%');
-  if(f.interes) add('interes','Interés '+din(f.interes));
   if(f.adelanto) add('adelanto','Adelanto '+din(f.adelanto));
   if(f.refi) add('refi','Refinanciación '+din(f.refi));
   return n;
@@ -7812,7 +7817,7 @@ async function generarPDFRegistroE4(soloTest){
   doc.autoTable({
     startY:35, margin:{left:M,right:M,bottom:16}, tableWidth:ANCHO,
     head:[['Lote','Titular','Cuota','Valor cuota','Entregó','Vuelto']],
-    body:filas.map(f=>[formatLoteTag(f.mz,f.lote),{content:f.titular||'',notas:notas(f)},f.cuota+'/'+(f.ct||''),din(f,f.valor),din(f,f.entrego),din(f,f.vuelto)]),
+    body:filas.map(f=>[formatLoteTag(f.mz,f.lote),{content:f.titular||'',notas:notas(f)},f.cuota+'/'+(f.ct||''),din(f,f.valor),din(f,_entregoRegE4(f)),din(f,f.vuelto)]),
     styles:{fontSize:9,cellPadding:2.2,overflow:'linebreak',lineColor:[229,231,235],lineWidth:0.1,textColor:[30,30,30]},
     headStyles:{fillColor:[68,64,60],textColor:255,fontStyle:'bold',fontSize:8.5},
     alternateRowStyles:{fillColor:[250,250,249]},
@@ -7861,7 +7866,7 @@ function _pantallaRegistroE4(){
     +'<td style="'+td+'">'+(f.titular||'')+notas(f)+'</td>'
     +'<td style="'+td+';text-align:center;white-space:nowrap"><b>'+f.cuota+'</b><span style="color:var(--text2);font-size:11px">/'+(f.ct||'')+'</span></td>'
     +'<td style="'+td+';text-align:right;white-space:nowrap">'+din(f,f.valor)+'</td>'
-    +'<td style="'+td+';text-align:right;white-space:nowrap;font-weight:700">'+din(f,f.entrego)+'</td>'
+    +'<td style="'+td+';text-align:right;white-space:nowrap;font-weight:700">'+din(f,_entregoRegE4(f))+'</td>'
     +'<td style="'+td+';text-align:right;white-space:nowrap">'+din(f,f.vuelto)+'</td>'
     +'</tr>').join('');
   return '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><div style="font-size:17px;font-weight:700">📋 Etapa 4 · '+mesSel.nombre+'</div>'
