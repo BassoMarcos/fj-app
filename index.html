@@ -1001,7 +1001,7 @@ tr:hover td{background:var(--bg)}
 <script>
 
 // ============== VERSIÓN Y AVISO DE ACTUALIZACIÓN (v1.0656) ==============
-const APP_VERSION='v1.0725';
+const APP_VERSION='v1.0726';
 const _UPD_GRACIA_MIN=5;           // minutos de aviso antes de bloquear la pantalla
 let _updNuevaVersion=null;
 let _updDesde=null;                // cuándo apareció el aviso
@@ -7669,17 +7669,33 @@ function calcSafSecEstado(){
 
 // 6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse
 // ══════ v1.0710: REGISTRO DE ETAPA 4 DEL MES (pedido de Marcos, 1/11/2026) ══════
-// F&J está probando su sistema y le pueden pedir el registro de Etapa 4 de este mes. Solo LEE lo que ya guarda cada cobro
-// (Caja Física y Caja de Mora): no cambia ningún cobro. Es solo para Noviembre 2026: después se saca.
+// F&J está probando su sistema y le pueden pedir el registro de Etapa 4 del mes. Solo LEE lo que ya guarda cada cobro
+// (Caja Física y Caja de Mora): no cambia ningún cobro.
+// v1.0726 (Marcos, 15/12/2026: "necesito que estén los pagos de etapa 4 ahí"): ya no es solo Noviembre. Muestra el mes que
+// se está cobrando y cada mes queda GUARDADO en la nube (clave regE4Meses, uno por mes): al hacer el cierre y antes de
+// limpiar la Caja Física (limpiarla borraba el registro: pasó con Noviembre el 1/12). Arriba de la tabla se elige el mes.
 // 6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse
-const REG_E4={mes:'Noviembre 2026',desde:'2026-11-01T02:33:00.051Z'};
-function _registroE4(){
-  const cf=loadCierreFinal()||{}, hasta=cf.mesNombre===REG_E4.mes?cf.ts:null;   // sigue visible después del cierre de ese mes
-  const enMes=p=>p&&p.ts>=REG_E4.desde&&(!hasta||p.ts<=hasta)&&getEtapa(p.mz)==='Etapa 4';
-  const data=loadData(), filas=[], conCaja=new Set();
+function _mesRegE4Vivo(){
+  const cf=loadCierreFinal()||{}, mc=_mesQueSeCierra();
+  return {clave:mc.anio+'-'+String(mc.mes+1).padStart(2,'0'), nombre:MESES_NOMBRE[mc.mes]+' '+mc.anio, desde:cf.ts||'', hasta:null};
+}
+const _arrRegE4=v=>Array.isArray(v)?v.filter(Boolean):(v&&typeof v==='object'?Object.values(v).filter(Boolean):[]);
+const _claveFilaRegE4=f=>f.id+'|'+f.ts+'|'+(f.deMora?'m':(f.sinCaja?'s':'c'));
+// La misma fila (mismo lote, misma hora, mismo tipo) nunca se repite.
+function _unirFilasRegE4(...listas){ const m={}; listas.forEach(l=>_arrRegE4(l).forEach(f=>{ m[_claveFilaRegE4(f)]=f; })); return Object.values(m); }
+function _regE4Meses(){ try{ const v=JSON.parse(_lsGet(dKey('regE4Meses'))||'{}'); return v&&typeof v==='object'?v:{}; }catch(e){ return {}; } }
+// Las filas del registro de un mes. fuentes = {cajaFisica, mora} (si no se pasan, las de ahora). conSinCaja: sumar los
+// marcados como pagados sin registro en la Caja Física. conCaja: lotes que ya tienen su cobro guardado (no se repiten).
+// 6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse
+function _filasRegE4(mes, fuentes, conSinCaja, conCaja){
+  const enMes=p=>p&&p.ts>mes.desde&&(!mes.hasta||p.ts<=mes.hasta)&&getEtapa(p.mz)==='Etapa 4';
+  const data=loadData(), filas=[];
+  conCaja=new Set(conCaja||[]);
   const cl=id=>data.find(x=>x.id===id)||{};
-  const cuotaDe=c=>{ const h=(c.hist||[]).find(x=>x.mes===REG_E4.mes); return h?h.cuota:c.ca; };   // después del cierre, ca ya avanzó
-  (loadBalances().cajaFisica||[]).filter(enMes).forEach(p=>{
+  const cuotaDe=c=>{ const h=(c.hist||[]).find(x=>x.mes===mes.nombre); return h?h.cuota:c.ca; };   // después del cierre, ca ya avanzó
+  const caja=(fuentes&&fuentes.cajaFisica)||loadBalances().cajaFisica||[];
+  const mora=(fuentes&&fuentes.mora)||loadMora();
+  caja.filter(enMes).forEach(p=>{
     if(p.rellenadoMonto>0&&p.transfTotal===undefined) return;   // relleno de una transferencia vieja: no es un cobro
     const c=cl(p.id);
     conCaja.add(p.id);
@@ -7687,24 +7703,66 @@ function _registroE4(){
       entrego:(p.entrego||0)+(p.transferido||0),vuelto:p.vuelto||0,transferido:p.transferido||0,interes:p.moraInteres||0,adelanto:p.adelanto||0,refi:p.refi||0});
   });
   // Cuotas atrasadas cobradas este mes. La Caja de Mora no guarda entregó ni vuelto: se muestra lo cobrado.
-  loadMora().filter(enMes).filter(p=>!p.esInteresMes&&!p.esRefi&&!p.postCierre).forEach(p=>{
+  mora.filter(enMes).filter(p=>!p.esInteresMes&&!p.esRefi&&!p.postCierre).forEach(p=>{
     const c=cl(p.id), valor=p.cuotaAgrimensor||p.cuota||0;
     filas.push({id:p.id,mz:p.mz,lote:p.lote,titular:c.titular||p.titular,moneda:p.moneda,ts:p.ts,cuota:p.numeroCuota,ct:c.ct,valor,
       entrego:valor+(p.interes||0),vuelto:null,interes:p.interes||0,deMora:p.mesNombre});
   });
   // Marcado como pagado sin registro en la Caja Física: que se vea igual, sin inventar lo que entregó.
-  if(!hasta) data.filter(c=>getEtapa(c.mz)==='Etapa 4'&&c.pago&&!c.autopago&&!conCaja.has(c.id)).forEach(c=>{
+  if(conSinCaja) data.filter(c=>getEtapa(c.mz)==='Etapa 4'&&c.pago&&!c.autopago&&!conCaja.has(c.id)).forEach(c=>{
     filas.push({id:c.id,mz:c.mz,lote:c.lote,titular:c.titular,moneda:c.moneda,ts:c.pagoTs||'',cuota:c.ca,ct:c.ct,valor:montoCobrable(c).total,entrego:null,vuelto:null,sinCaja:true});
   });
+  return filas;
+}
+_filasRegE4.__a="6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse";
+// El registro de un mes (clave AAAA-MM; si no se pasa, el que se está cobrando): lo guardado y, si es el mes que se
+// está cobrando, también lo que está ahora en la Caja Física y la Caja de Mora.
+// 6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse
+function _registroE4(clave){
+  const vivo=_mesRegE4Vivo(); clave=clave||vivo.clave;
+  const g=_regE4Meses()[clave], guardadas=_arrRegE4(g&&g.filas);
+  let filas=guardadas;
+  if(clave===vivo.clave){
+    const conCaja=guardadas.filter(f=>!f.deMora&&!f.sinCaja).map(f=>f.id);
+    filas=_unirFilasRegE4(guardadas,_filasRegE4(vivo,null,true,conCaja));
+  }
   const orden={'E4-M5':1,'E4-M4':2,'E4-M3':3,'E4-M1':4};   // igual que la lista de Clientes
-  return filas.sort((a,b)=>((orden[a.mz]||9)-(orden[b.mz]||9))||_cmpLote(a,b)||String(a.ts).localeCompare(String(b.ts)));
+  return filas.slice().sort((a,b)=>((orden[a.mz]||9)-(orden[b.mz]||9))||_cmpLote(a,b)||String(a.ts).localeCompare(String(b.ts)));
 }
 _registroE4.__a="6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse";
-// Limpiar la Caja Física borra de dónde sale el registro: avisarlo antes.
+// Los meses que se pueden mirar (los guardados y el que se está cobrando) y el elegido en pantalla.
 // 6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse
+function _mesesRegE4(){
+  const vivo=_mesRegE4Vivo(), g=_regE4Meses(), l={};
+  Object.keys(g).forEach(k=>{ if(g[k]&&/^\d{4}-\d{2}$/.test(k)) l[k]={clave:k,nombre:g[k].nombre||k}; });
+  l[vivo.clave]={clave:vivo.clave,nombre:vivo.nombre,vivo:true};
+  return Object.values(l).sort((a,b)=>a.clave.localeCompare(b.clave));
+}
+function _mesElegidoRegE4(){ const m=_mesesRegE4(); return m.find(x=>x.clave===window._regE4Sel)||m.find(x=>x.vivo); }
+// Guarda las filas de un mes, sumadas a lo que ya estaba guardado (en esta compu al instante y en la nube).
+// 6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse
+async function _guardarRegE4Mes(mes, filas, origen){
+  const unir=(...gs)=>({nombre:mes.nombre, filas:_unirFilasRegE4(...gs.map(g=>g&&g.filas), filas), origen:origen||'cierre', ts:new Date().toISOString()});
+  const local=_regE4Meses(); local[mes.clave]=unir(local[mes.clave]); _lsSet(dKey('regE4Meses'),JSON.stringify(local));
+  let nube=null;
+  try{ nube=await Promise.race([window._fbGet('regE4Meses/'+mes.clave), new Promise(r=>setTimeout(()=>r(null),8000))]); }catch(e){}
+  const todos=_regE4Meses(); todos[mes.clave]=unir(nube,todos[mes.clave]); _lsSet(dKey('regE4Meses'),JSON.stringify(todos));
+  await window._fbSet('regE4Meses/'+mes.clave, todos[mes.clave]);
+}
+_guardarRegE4Mes.__a="6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse";
+// Antes de limpiar la Caja Física: los pagos de Etapa 4 del mes que se está cobrando quedan guardados en su registro
+// (los de los meses ya cerrados se guardaron en su cierre).
+// 6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse
+function _guardarRegE4AntesDeLimpiar(lista){
+  try{
+    const vivo=_mesRegE4Vivo(), filas=_filasRegE4(vivo,{cajaFisica:lista||[],mora:[]},false);
+    if(filas.length) _guardarRegE4Mes(vivo,filas,'caja').catch(e=>console.warn('FB regE4Meses:',e));
+  }catch(e){ console.warn('Registro de Etapa 4 antes de limpiar:',e); }
+}
 function _avisoRegE4(lista){
-  const n=(lista||[]).filter(p=>p&&p.ts>=REG_E4.desde&&getEtapa(p.mz)==='Etapa 4').length;
-  return n?'\n\n⚠️ También se borran '+n+' pago(s) del Registro de Etapa 4 de '+REG_E4.mes+'.':'';
+  const vivo=_mesRegE4Vivo();
+  const n=(lista||[]).filter(p=>p&&p.ts>vivo.desde&&getEtapa(p.mz)==='Etapa 4').length;
+  return n?'\n\n📋 Los '+n+' pago(s) de Etapa 4 de '+vivo.nombre+' quedan guardados en su registro.':'';
 }
 // Aclaraciones que se borraron del registro: lista de "lote|hora del cobro|tipo". En la nube va como lista
 // (las claves de la nube no admiten puntos y la hora los tiene).
@@ -7737,7 +7795,7 @@ async function generarPDFRegistroE4(soloTest){
     await _cargarScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');
     await _cargarScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.31/jspdf.plugin.autotable.min.js');
   }catch(e){alert('No se pudo cargar el generador de PDF. Verifica tu conexion a internet.');return;}
-  const filas=_registroE4(), ocultas=new Set(_regE4Ocultas()), hoy=new Date().toLocaleDateString('es-AR');
+  const mesSel=_mesElegidoRegE4(), filas=_registroE4(mesSel.clave), ocultas=new Set(_regE4Ocultas()), hoy=new Date().toLocaleDateString('es-AR');   // v1.0726: el mes elegido
   const { jsPDF }=window.jspdf;
   const doc=new jsPDF({unit:'mm',format:'a4'});
   const W=210, M=14, ANCHO=W-M*2, ANCHO_TIT=ANCHO-24-16-26-26-22;
@@ -7746,7 +7804,7 @@ async function generarPDFRegistroE4(soloTest){
   doc.setTextColor(90,158,120); doc.setFont('helvetica','bold'); doc.setFontSize(14);
   doc.text('ADMINISTRACIÓN',M,10);
   doc.setTextColor(255,255,255); doc.setFont('helvetica','normal'); doc.setFontSize(10);
-  doc.text('Los Eucaliptus - Registro de pagos de Etapa 4 - '+REG_E4.mes,M,18);
+  doc.text('Los Eucaliptus - Registro de pagos de Etapa 4 - '+mesSel.nombre,M,18);
   doc.setFontSize(9); doc.text('Al '+hoy,W-M,10,{align:'right'});
   doc.setTextColor(90,90,90); doc.setFontSize(9);
   doc.text(filas.length+' pago'+(filas.length!==1?'s':'')+' registrado'+(filas.length!==1?'s':''),M,31);
@@ -7780,13 +7838,17 @@ async function generarPDFRegistroE4(soloTest){
     doc.text('Página '+i+' de '+pages,W-M,290,{align:'right'});
   }
   if(soloTest) return doc;
-  _previewPDF(doc,'Etapa4_'+REG_E4.mes.replace(/\s+/g,'_')+'_'+hoy.replace(/\//g,'-')+'.pdf');
+  _previewPDF(doc,'Etapa4_'+mesSel.nombre.replace(/\s+/g,'_')+'_'+hoy.replace(/\//g,'-')+'.pdf');
 }
 generarPDFRegistroE4.__a="6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse";
 // 6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse
 function _pantallaRegistroE4(){
-  const filas=_registroE4();
+  const meses=_mesesRegE4(), mesSel=_mesElegidoRegE4(), filas=_registroE4(mesSel.clave);   // v1.0726: el mes elegido
   const din=(f,n)=>n===null||n===undefined?'—':fmtCur(n,f.moneda==='USD'?'USD ':'');
+  // Un botón por mes (los guardados y el que se está cobrando), solo si hay más de uno.
+  const botonMes=m=>{ const ya=m.clave===mesSel.clave;
+    return '<button onclick="window._regE4Sel=\''+m.clave+'\';renderBalances(\'e4reg\')" style="padding:5px 12px;border-radius:var(--r);font-size:12px;font-weight:700;cursor:pointer;border:1px solid '+(ya?'var(--acc2)':'var(--border)')+';background:'+(ya?'var(--acc2)':'transparent')+';color:'+(ya?'#fff':'var(--text2)')+'">'+m.nombre+(m.vivo?' · en curso':'')+'</button>'; };
+  const elegirMes=meses.length>1?'<div style="display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 2px">'+meses.map(botonMes).join('')+'</div>':'';
   const th='padding:8px 10px;font-size:11px;font-weight:700;color:var(--text2);border-bottom:1.5px solid var(--border2)';
   const td='padding:8px 10px;font-size:13px;border-bottom:1px solid var(--border);vertical-align:top';
   const ocultas=new Set(_regE4Ocultas());
@@ -7802,8 +7864,9 @@ function _pantallaRegistroE4(){
     +'<td style="'+td+';text-align:right;white-space:nowrap;font-weight:700">'+din(f,f.entrego)+'</td>'
     +'<td style="'+td+';text-align:right;white-space:nowrap">'+din(f,f.vuelto)+'</td>'
     +'</tr>').join('');
-  return '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><div style="font-size:17px;font-weight:700">📋 Etapa 4 · '+REG_E4.mes+'</div>'
+  return '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><div style="font-size:17px;font-weight:700">📋 Etapa 4 · '+mesSel.nombre+'</div>'
     +(filas.length?'<button onclick="generarPDFRegistroE4()" style="background:var(--acc2);color:#fff;border:none;border-radius:var(--r);padding:7px 14px;font-size:13px;font-weight:700;cursor:pointer">📄 Hoja para enviar</button>':'')+'</div>'
+    +elegirMes
     +'<div style="font-size:12px;color:var(--text2);margin:2px 0 12px">'+filas.length+' pago'+(filas.length!==1?'s':'')+' registrado'+(filas.length!==1?'s':'')
     +(ocultas.size?' · <button onclick="mostrarNotasRegE4()" style="background:none;border:none;color:var(--acc2);cursor:pointer;font-size:12px;padding:0">↺ Volver a mostrar lo borrado ('+ocultas.size+')</button>':'')+'</div>'
     +(filas.length
@@ -7811,7 +7874,7 @@ function _pantallaRegistroE4(){
         +'<th style="'+th+';text-align:left">Lote</th><th style="'+th+';text-align:left">Titular</th><th style="'+th+';text-align:center">Cuota</th>'
         +'<th style="'+th+';text-align:right">Valor cuota</th><th style="'+th+';text-align:right">Entregó</th><th style="'+th+';text-align:right">Vuelto</th>'
         +'</tr></thead><tbody>'+cuerpo+'</tbody></table></div>'
-      :'<div class="empty">Todavía no hay pagos de Etapa 4 en '+REG_E4.mes+'</div>');
+      :'<div class="empty">Todavía no hay pagos de Etapa 4 en '+mesSel.nombre+'</div>');
 }
 _pantallaRegistroE4.__a="6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse";
 
@@ -7902,7 +7965,7 @@ function renderBalances(seccion){
             card({icon:'⚠️',titulo:'Caja de Mora',sub:'Lotes que pagaron mora',valor:String(lotesMora),valorSub:'lote'+(lotesMora!==1?'s':''),color:'#c77b7b',onclick:"renderBalances('mora');saveUltimaVistaMora();actualizarBadgeMora()"}),
             card({icon:'💼',titulo:'Gastos e Ingresos',sub:ex.length?ex.length+' registro'+(ex.length!==1?'s':''):'Sin registros',valor:(netoExtra>=0?'+':'-')+fmtPeso(Math.abs(netoExtra)),color:netoExtra>=0?'#5a9e78':'#c77b7b',onclick:"renderBalances('extras')"}),
             card({icon:'📒',titulo:'Registro SAF / SEC',sub:'Saldos a favor y en contra',color:'#5b9bb5',onclick:"renderBalances('safsec')"}),
-            card({icon:'📋',titulo:'Etapa 4 · Noviembre',sub:'Quién pagó, cuánto entregó y el vuelto',valor:String(_registroE4().length),valorSub:'pagos',color:'#7aa874',onclick:"renderBalances('e4reg')"})
+            card({icon:'📋',titulo:'Etapa 4 · '+MESES_NOMBRE[_mesQueSeCierra().mes],sub:'Quién pagó, cuánto entregó y el vuelto',valor:String(_registroE4().length),valorSub:'pagos',color:'#7aa874',onclick:"window._regE4Sel=null;renderBalances('e4reg')"})
           ].join('');
         })()}
       </div>
@@ -9561,6 +9624,7 @@ function limpiarCajaFisica(){
   confirmarConClave(()=>{
     if(!confirm('¿Limpiar la Caja Física? No queda registro (los SAF/SEC ya están en los saldos, y las transferencias sin rellenar quedan en Cierres de Transferencias).'+_avisoRegE4(loadBalances().cajaFisica)))return;
     const bal=loadBalances();
+    _guardarRegE4AntesDeLimpiar(bal.cajaFisica);   // v1.0726: el registro de Etapa 4 no se pierde
     bal.cajaFisica=[];
     saveBalances(bal);
     renderBalances('fisica');
@@ -9574,6 +9638,7 @@ function limpiarCajaFisicaFecha(fecha){
     const quedan=(bal.cajaFisica||[]).filter(p=>(p.fecha||'(sin fecha)')!==fecha);
     const borrados=antes-quedan.length;
     if(!confirm('¿Limpiar los '+borrados+' pago(s) del '+fecha+'? No queda registro (las transferencias sin rellenar quedan en Cierres de Transferencias).'+_avisoRegE4((bal.cajaFisica||[]).filter(p=>(p.fecha||'(sin fecha)')===fecha))))return;
+    _guardarRegE4AntesDeLimpiar((bal.cajaFisica||[]).filter(p=>(p.fecha||'(sin fecha)')===fecha));   // v1.0726
     bal.cajaFisica=quedan;
     saveBalances(bal);
     renderBalances('fisica');
@@ -15609,6 +15674,8 @@ function ejecutarCierreFinal(){
   confirmarConClave(async ()=>{
     // v1.0681: FOTO del mes automática, con los datos de antes del cierre. Si falla, no se cierra.
     if(!(await _fotoAntesDelCierre())) return;
+    // v1.0726: el registro de Etapa 4 del mes que se cierra queda guardado (después se puede limpiar la Caja Física).
+    try{ const _rm=_mesRegE4Vivo(); _guardarRegE4Mes(_rm,_registroE4(_rm.clave),'cierre').catch(e=>console.warn('FB regE4Meses:',e)); }catch(e){ console.warn('Registro de Etapa 4 al cierre:',e); }
 
     // Guardar snapshot ANTES de ejecutar
     saveSnapshot();
@@ -19383,6 +19450,10 @@ async function _cargaInicialNube(opts){
   window._fbListen('regE4Ocultas', (d) => {   // v1.0710
     const l=Array.isArray(d)?d.filter(Boolean):(d?Object.values(d):[]);
     if(l.length) localStorage.setItem('fj_reg_e4_ocultas', JSON.stringify(l)); else localStorage.removeItem('fj_reg_e4_ocultas');
+    if(window._balancesSeccion==='e4reg') try{ renderBalances('e4reg'); }catch(e){}
+  });
+  window._fbListen('regE4Meses', (d) => {   // v1.0726: el registro de Etapa 4 guardado de cada mes
+    if(d&&typeof d==='object'){ const l=_regE4Meses(); Object.keys(d).forEach(k=>{ if(d[k]) l[k]=d[k]; }); _lsSet(dKey('regE4Meses'),JSON.stringify(l)); }
     if(window._balancesSeccion==='e4reg') try{ renderBalances('e4reg'); }catch(e){}
   });
   window._fbListen('mesRendido', (d) => { if(d&&d.activo) localStorage.setItem('fj_mes_rendido', JSON.stringify(d)); else localStorage.removeItem('fj_mes_rendido'); });   // v1.0707
