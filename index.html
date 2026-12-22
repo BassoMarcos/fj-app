@@ -1001,7 +1001,7 @@ tr:hover td{background:var(--bg)}
 <script>
 
 // ============== VERSIÓN Y AVISO DE ACTUALIZACIÓN (v1.0656) ==============
-const APP_VERSION='v1.0729';
+const APP_VERSION='v1.0730';
 const _UPD_GRACIA_MIN=5;           // minutos de aviso antes de bloquear la pantalla
 let _updNuevaVersion=null;
 let _updDesde=null;                // cuándo apareció el aviso
@@ -7736,6 +7736,7 @@ function _registroE4(clave){
 _registroE4.__a="6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse";
 // v1.0729 — Marcos (22/12/2026): "las cuotas morosas tienen que estar aparte al final". El registro sale en dos partes: los
 // pagos de la cuota del mes y, al final, las cuotas morosas (de meses anteriores, cobradas en este). Pantalla y hoja PDF.
+// v1.0730: la tabla de morosas suma la columna "Mes" (Marcos: "en morosos no me dice de qué mes es").
 // 6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse
 function _partesRegE4(filas){ return {delMes:filas.filter(f=>!f.deMora), morosas:filas.filter(f=>f.deMora)}; }
 _partesRegE4.__a="6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse";
@@ -7815,7 +7816,7 @@ async function generarPDFRegistroE4(soloTest){
   const mesSel=_mesElegidoRegE4(), {delMes,morosas}=_partesRegE4(_registroE4(mesSel.clave)), ocultas=new Set(_regE4Ocultas()), hoy=new Date().toLocaleDateString('es-AR');   // v1.0726: el mes elegido
   const { jsPDF }=window.jspdf;
   const doc=new jsPDF({unit:'mm',format:'a4'});
-  const W=210, M=14, ANCHO=W-M*2, ANCHO_TIT=ANCHO-24-16-26-26-22;
+  const W=210, M=14, ANCHO=W-M*2, ANCHO_TIT=ANCHO-24-16-26-26-22, ANCHO_MES=29;
   const din=(f,n)=>n===null||n===undefined?'—':fmtCur(n,f.moneda==='USD'?'USD ':'');
   doc.setFillColor(24,24,27); doc.rect(0,0,W,24,'F');
   doc.setTextColor(90,158,120); doc.setFont('helvetica','bold'); doc.setFontSize(14);
@@ -7826,19 +7827,20 @@ async function generarPDFRegistroE4(soloTest){
   doc.setTextColor(90,90,90); doc.setFontSize(9);
   doc.text(delMes.length?_cuantosRegE4(delMes.length):_sinPagosRegE4(mesSel),M,31);
   const notas=f=>_notasRegE4(f,ocultas).map(x=>x.txt).join(' · ');
-  const tabla=(lista,y)=>doc.autoTable({
-    startY:y, margin:{left:M,right:M,bottom:16}, tableWidth:ANCHO,
-    head:[['Lote','Titular','Cuota','Valor cuota','Entregó','Vuelto']],
-    body:lista.map(f=>[formatLoteTag(f.mz,f.lote),{content:f.titular||'',notas:notas(f)},f.cuota+'/'+(f.ct||''),din(f,f.valor),din(f,_entregoRegE4(f)),din(f,f.vuelto)]),
+  // conMes (la tabla de morosas): suma la columna "Mes". Su lugar sale del titular, así las demás quedan alineadas con la tabla de arriba.
+  const tabla=(lista,y,conMes)=>{ const n=conMes?1:0, anchoTit=ANCHO_TIT-(conMes?ANCHO_MES:0); doc.autoTable({
+    startY:y, margin:{left:M,right:M,bottom:16}, tableWidth:ANCHO, rowPageBreak:'avoid',   // v1.0730: una fila nunca se parte entre dos hojas
+    head:[['Lote','Titular',...(conMes?['Mes']:[]),'Cuota','Valor cuota','Entregó','Vuelto']],
+    body:lista.map(f=>[formatLoteTag(f.mz,f.lote),{content:f.titular||'',notas:notas(f)},...(conMes?[f.deMora||'']:[]),f.cuota+'/'+(f.ct||''),din(f,f.valor),din(f,_entregoRegE4(f)),din(f,f.vuelto)]),
     styles:{fontSize:9,cellPadding:2.2,overflow:'linebreak',lineColor:[229,231,235],lineWidth:0.1,textColor:[30,30,30]},
     headStyles:{fillColor:[68,64,60],textColor:255,fontStyle:'bold',fontSize:8.5},
     alternateRowStyles:{fillColor:[250,250,249]},
-    columnStyles:{0:{cellWidth:24,fontStyle:'bold'},1:{cellWidth:ANCHO_TIT},2:{cellWidth:16,halign:'center'},3:{cellWidth:26,halign:'right'},4:{cellWidth:26,halign:'right',fontStyle:'bold'},5:{cellWidth:22,halign:'right'}},
+    columnStyles:{0:{cellWidth:24,fontStyle:'bold'},1:{cellWidth:anchoTit},...(conMes?{2:{cellWidth:ANCHO_MES}}:{}),[2+n]:{cellWidth:16,halign:'center'},[3+n]:{cellWidth:26,halign:'right'},[4+n]:{cellWidth:26,halign:'right',fontStyle:'bold'},[5+n]:{cellWidth:22,halign:'right'}},
     // La aclaración va abajo del titular, más chica y en gris: se le hace lugar a la celda y se escribe después.
     didParseCell:d=>{
       const n=d.section==='body'&&d.column.index===1&&d.cell.raw&&d.cell.raw.notas; if(!n) return;
-      doc.setFontSize(9); const lt=doc.splitTextToSize(String(d.cell.raw.content),ANCHO_TIT-4.4).length;
-      doc.setFontSize(7.5); const ln=doc.splitTextToSize(n,ANCHO_TIT-4.4).length;
+      doc.setFontSize(9); const lt=doc.splitTextToSize(String(d.cell.raw.content),anchoTit-4.4).length;
+      doc.setFontSize(7.5); const ln=doc.splitTextToSize(n,anchoTit-4.4).length;
       d.cell.styles.minCellHeight=4.4+lt*3.65+0.8+ln*3.05;
     },
     didDrawCell:d=>{
@@ -7847,14 +7849,14 @@ async function generarPDFRegistroE4(soloTest){
       doc.setFont('helvetica','normal'); doc.setFontSize(7.5); doc.setTextColor(110,110,110);
       doc.text(doc.splitTextToSize(n,d.cell.width-4.4),d.cell.x+2.2,d.cell.y+2.2+lt*3.65+0.8+2.4);
     }
-  });
+  }); };
   if(delMes.length) tabla(delMes,35);
   if(morosas.length){   // v1.0729: aparte, al final. Si no entran el título y un renglón, pasan juntos a la hoja siguiente.
     let y=delMes.length?doc.lastAutoTable.finalY+13:43;
-    if(y+30>281){ doc.addPage(); y=19; }
+    if(y+37>281){ doc.addPage(); y=19; }
     doc.setTextColor(30,30,30); doc.setFont('helvetica','bold'); doc.setFontSize(12); doc.text('Cuotas morosas',M,y);
     doc.setTextColor(90,90,90); doc.setFont('helvetica','normal'); doc.setFontSize(9); doc.text(_cuantosRegE4(morosas.length),M,y+5.5);
-    tabla(morosas,y+9.5);
+    tabla(morosas,y+9.5,true);
   }
   const pages=doc.internal.getNumberOfPages();
   for(let i=1;i<=pages;i++){
@@ -7881,27 +7883,28 @@ function _pantallaRegistroE4(){
     const n=_notasRegE4(f,ocultas).map(x=>'<div>'+x.txt+' <button data-k="'+x.k+'" onclick="borrarNotaRegE4(this.dataset.k)" title="Borrar esta aclaración" style="background:none;border:none;color:var(--text3);cursor:pointer;font-size:12px;padding:0 3px;line-height:1">✕</button></div>');
     return n.length?'<div style="font-size:11px;color:var(--text2);margin-top:2px">'+n.join('')+'</div>':'';
   };
-  const fila=f=>'<tr>'
+  const fila=(f,conMes)=>'<tr>'
     +'<td style="'+td+';font-weight:700;white-space:nowrap">'+formatLoteTag(f.mz,f.lote)+'</td>'
     +'<td style="'+td+'">'+(f.titular||'')+notas(f)+'</td>'
+    +(conMes?'<td style="'+td+';white-space:nowrap">'+(f.deMora||'')+'</td>':'')
     +'<td style="'+td+';text-align:center;white-space:nowrap"><b>'+f.cuota+'</b><span style="color:var(--text2);font-size:11px">/'+(f.ct||'')+'</span></td>'
     +'<td style="'+td+';text-align:right;white-space:nowrap">'+din(f,f.valor)+'</td>'
     +'<td style="'+td+';text-align:right;white-space:nowrap;font-weight:700">'+din(f,_entregoRegE4(f))+'</td>'
     +'<td style="'+td+';text-align:right;white-space:nowrap">'+din(f,f.vuelto)+'</td>'
     +'</tr>';
-  // Las dos tablas (la del mes y la de morosas) con las columnas del mismo ancho.
-  const cols='<colgroup><col style="width:92px"><col><col style="width:66px"><col style="width:102px"><col style="width:102px"><col style="width:80px"></colgroup>';
-  const tabla=lista=>'<div style="overflow-x:auto;background:var(--surface);border:1px solid var(--border);border-radius:var(--r)"><table style="width:100%;min-width:620px;table-layout:fixed;border-collapse:collapse;font-variant-numeric:tabular-nums">'+cols+'<thead><tr>'
-    +'<th style="'+th+';text-align:left">Lote</th><th style="'+th+';text-align:left">Titular</th><th style="'+th+';text-align:center">Cuota</th>'
+  // Las dos tablas (la del mes y la de morosas) con las columnas del mismo ancho; la de morosas suma "Mes" (conMes).
+  const cols=conMes=>'<colgroup><col style="width:92px"><col>'+(conMes?'<col style="width:128px">':'')+'<col style="width:66px"><col style="width:102px"><col style="width:102px"><col style="width:80px"></colgroup>';
+  const tabla=(lista,conMes)=>'<div style="overflow-x:auto;background:var(--surface);border:1px solid var(--border);border-radius:var(--r)"><table style="width:100%;min-width:'+(conMes?690:620)+'px;table-layout:fixed;border-collapse:collapse;font-variant-numeric:tabular-nums">'+cols(conMes)+'<thead><tr>'
+    +'<th style="'+th+';text-align:left">Lote</th><th style="'+th+';text-align:left">Titular</th>'+(conMes?'<th style="'+th+';text-align:left">Mes</th>':'')+'<th style="'+th+';text-align:center">Cuota</th>'
     +'<th style="'+th+';text-align:right">Valor cuota</th><th style="'+th+';text-align:right">Entregó</th><th style="'+th+';text-align:right">Vuelto</th>'
-    +'</tr></thead><tbody>'+lista.map(fila).join('')+'</tbody></table></div>';
+    +'</tr></thead><tbody>'+lista.map(f=>fila(f,conMes)).join('')+'</tbody></table></div>';
   return '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><div style="font-size:17px;font-weight:700">📋 Etapa 4 · '+mesSel.nombre+'</div>'
     +(delMes.length||morosas.length?'<button onclick="generarPDFRegistroE4()" style="background:var(--acc2);color:#fff;border:none;border-radius:var(--r);padding:7px 14px;font-size:13px;font-weight:700;cursor:pointer">📄 Hoja para enviar</button>':'')+'</div>'
     +elegirMes
     +'<div style="font-size:12px;color:var(--text2);margin:2px 0 12px">'+_cuantosRegE4(delMes.length)+(morosas.length?' · '+morosas.length+(morosas.length!==1?' cuotas morosas':' cuota morosa')+' al final':'')
     +(ocultas.size?' · <button onclick="mostrarNotasRegE4()" style="background:none;border:none;color:var(--acc2);cursor:pointer;font-size:12px;padding:0">↺ Volver a mostrar lo borrado ('+ocultas.size+')</button>':'')+'</div>'
     +(delMes.length?tabla(delMes):'<div class="empty">'+_sinPagosRegE4(mesSel)+'</div>')
-    +(morosas.length?'<div style="font-size:15px;font-weight:700;margin:22px 0 2px">Cuotas morosas</div><div style="font-size:12px;color:var(--text2);margin:0 0 10px">'+_cuantosRegE4(morosas.length)+'</div>'+tabla(morosas):'');
+    +(morosas.length?'<div style="font-size:15px;font-weight:700;margin:22px 0 2px">Cuotas morosas</div><div style="font-size:12px;color:var(--text2);margin:0 0 10px">'+_cuantosRegE4(morosas.length)+'</div>'+tabla(morosas,true):'');
 }
 _pantallaRegistroE4.__a="6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse";
 
