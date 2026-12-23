@@ -766,6 +766,10 @@ tr:hover td{background:var(--bg)}
 #page-colab .main{padding:0 !important;}
 #page-colab .cob-wrap .toolbar{position:sticky;top:0;z-index:99;background:var(--bg);padding:8px 1rem;box-shadow:0 3px 6px rgba(0,0,0,0.07);}
 #c-list{overflow-x:hidden;}
+/* v1.0731: mes sin verificar → se ve solo el cartel; la lista queda tapada (antes se borraba) */
+#colab-traba{display:none;max-width:460px;margin:60px auto;padding:26px;background:var(--surface);border:2px solid #dc2626;border-radius:14px;text-align:center;}
+#colab-main.trabado>#colab-traba{display:block;}
+#colab-main.trabado>:not(#colab-traba){display:none !important;}
 
 @keyframes toastIn{from{opacity:0;transform:translateX(-50%) translateY(16px)}to{opacity:1;transform:translateX(-50%) translateY(0)}}
 </style>
@@ -778,6 +782,11 @@ tr:hover td{background:var(--bg)}
     </div>
   </div>
   <div class="main" id="colab-main">
+    <div id="colab-traba">
+      <div style="font-size:44px;margin-bottom:10px">🔒</div>
+      <div style="font-size:19px;font-weight:800;margin-bottom:10px">Cobro no habilitado</div>
+      <div style="font-size:14px;color:var(--text2);line-height:1.6">El administrador todavía no verificó los totales del mes.<br><br>Una vez que lo haga, vas a poder registrar cobros normalmente.</div>
+    </div>
     <div id="colab-lista">
       <div class="cob-wrap">
         <div class="toolbar" style="flex-wrap:wrap;gap:8px;margin-bottom:0">
@@ -1001,7 +1010,7 @@ tr:hover td{background:var(--bg)}
 <script>
 
 // ============== VERSIÓN Y AVISO DE ACTUALIZACIÓN (v1.0656) ==============
-const APP_VERSION='v1.0730';
+const APP_VERSION='v1.0731';
 const _UPD_GRACIA_MIN=5;           // minutos de aviso antes de bloquear la pantalla
 let _updNuevaVersion=null;
 let _updDesde=null;                // cuándo apareció el aviso
@@ -3476,13 +3485,13 @@ function renderTarjetaCliente(id, containerId){
   const el=document.getElementById(containerId);
   if(!el)return;
   const mes=mesActual();
-  const anio=new Date().getFullYear();
+  const anio=_mesOperativoAncla().anio;   // v1.0731: el año del mes que se cobra (cerrado diciembre, ya es Enero 2027)
   const etapa=getEtapa(c.mz);
   const sinMz=['Etapa 2','Etapa 3'].includes(etapa);
   const mzClean=c.mz.replace(/^E\d+-/,'');
   const loteTag=sinMz?`${etapa} — Lote ${c.lote}`:`${etapa} — ${mzClean} — Lote ${c.lote}`;
   const cur=c.moneda==='USD'?'USD ':'';
-  const proximoInc=getProximoIncrementoHtml(c.tri);
+  const proximoInc=getProximoIncrementoHtml(c);
 
   const montoHtml=c.pago
     ?`<div style="background:var(--green-bg);border:1px solid var(--green-border);color:var(--green);font-weight:700;border-radius:var(--r);padding:1rem;text-align:center;margin:.5rem 0">
@@ -4469,11 +4478,7 @@ function actualizarEscalonInfo(){
   const hasta=ca+cant-1; // incluye la cuota actual
   hastaEl.value=hasta;
   // Mes de la última cuota escalonada: mes en curso + (cant-1)
-  let mesIdx=MESES.indexOf(mesActual()); if(mesIdx<0) mesIdx=new Date().getMonth();
-  let anio=new Date().getFullYear();
-  // Si el mes operativo quedó "atrás" en el calendario, mantener el año coherente
-  const mesCal=new Date().getMonth();
-  if(mesIdx>mesCal+6) anio--; // caso diciembre operativo con enero calendario
+  const _anc=_mesOperativoAncla(), mesIdx=_anc.mesIdx, anio=_anc.anio;   // v1.0731: mes y año del mes que se cobra
   let finIdx=mesIdx+(cant-1);
   const finAnio=anio+Math.floor(finIdx/12);
   finIdx=finIdx%12;
@@ -5091,7 +5096,7 @@ function mostrarVCModal(id){
   if(!c) return;
 
   const mes=mesActual();
-  const anio=new Date().getFullYear();
+  const anio=_mesOperativoAncla().anio;   // v1.0731: el año del mes que se cobra (cerrado diciembre, ya es Enero 2027)
   const etapa=getEtapa(c.mz);
   const sinMz=['Etapa 2','Etapa 3'].includes(etapa);
   const mzClean=c.mz.replace(/^E\d+-/,'');
@@ -5115,7 +5120,7 @@ function mostrarVCModal(id){
   html+='<div style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #eee;font-size:14px">';
   html+='<span style="color:#888">Cuota N°</span><span style="font-weight:600">'+cuotaOperativa(c)+' de '+c.ct+'</span></div>';
 
-  const prox=getProximoIncrementoHtml(c.tri);
+  const prox=getProximoIncrementoHtml(c);
   html+='<div style="padding:8px 0;font-size:13px;color:#555">'+prox+'</div>';
   html+='<div style="margin-top:1rem;font-size:12px;color:#aaa;text-align:center">Podés abonar del 1 al 10 de cada mes.</div>';
 
@@ -5888,7 +5893,7 @@ async function generarInformeEstadistica(soloTest){
   const { jsPDF }=window.jspdf;
   const doc=new jsPDF({unit:'mm',format:'a4'});
   const W=210,M=14,ANCHO=W-M*2;
-  const mesTxt=mesActual()+' '+hoy.getFullYear();
+  const mesTxt=mesActual()+' '+_mesOperativoAncla().anio;   // v1.0731
   const titInf = esInicio ? 'Informe de inicio de mes' : 'Informe de cierre de mes';
 
   const encabezado=()=>{
@@ -7237,7 +7242,7 @@ function renderResumen(){
   el.innerHTML=`
     <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--r);padding:1.25rem;margin-bottom:1rem">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
-        <div style="font-weight:700;font-size:13px;color:var(--text2)">ESTADO DE PAGOS — ${mesActual().toUpperCase()} ${new Date().getFullYear()}</div>
+        <div style="font-weight:700;font-size:13px;color:var(--text2)">ESTADO DE PAGOS — ${mesActual().toUpperCase()} ${_mesOperativoAncla().anio}</div>
         <div style="font-size:20px;font-weight:900;color:${pct===100?'var(--green)':'var(--text)'}">${pct}%</div>
       </div>
       <div style="background:var(--border);border-radius:99px;height:12px;margin-bottom:8px">
@@ -11884,15 +11889,7 @@ function renderAdminDet(id){
   const cur=c.moneda==='USD'?'USD ':'';
   const mesEnCurso=mesActual();
   // Detectar si este cliente espera incremento que aun no se aplico
-  const _cf=loadCierreFinal();
-  const _nextMesIdx=_cf&&_cf.mes!==undefined?(_cf.mes+1)%12:-1;
-  const _iccHist=loadICC();
-  // Planilla que incrementa el proximo mes
-  const _planillaIncrNextMes=_nextMesIdx>=0?(ICC_MAP[(_nextMesIdx-1+12)%12]||{}).planillaVal:null;
-  const _aumentaEnNextMes=_nextMesIdx>=0?(ICC_MAP[(_nextMesIdx-1+12)%12]||{}).aumentaEn:null;
-  // Verificar si ya se aplico el ICC para ese mes (buscar por aumentaEn en el historial)
-  const _iccAplicadoNextMes=_iccHist.some(i=>i.planilla===c.tri&&i.aumentaEn===_aumentaEnNextMes);
-  const _esperaIncremento=!!(_planillaIncrNextMes&&c.tri===_planillaIncrNextMes&&!_iccAplicadoNextMes&&_nextMesIdx>=0);
+  const _esperaIncremento=_esperaIcc(c);   // v1.0731: con el año del ICC (antes miraba solo el nombre del mes)
 
   // Cuotas morosas
   const cuotasMoraCliente=loadCuotasMora().filter(cm=>cm.clienteId===id&&!cm.pagada).sort((a,b)=>(a.anio-b.anio)||(a.mes-b.mes));
@@ -16579,12 +16576,7 @@ function renderAdminTable(){
         <span style="font-weight:600;font-size:15px;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${c.titular||'Sin titular'}</span>
         <span style="font-size:13px;font-weight:700;white-space:nowrap;flex-shrink:0">${c.ca||1}/${c.ct}</span>
         <span style="font-weight:800;font-size:15px;white-space:nowrap;flex-shrink:0;min-width:90px;text-align:right">${(()=>{
-          const _cf2=loadCierreFinal();
-          const _nmi=_cf2&&_cf2.mes!==undefined?(_cf2.mes+1)%12:-1;
-          const _pln=_nmi>=0?(ICC_MAP[(_nmi-1+12)%12]||{}).planillaVal:null;
-          const _aum=_nmi>=0?(ICC_MAP[(_nmi-1+12)%12]||{}).aumentaEn:null;
-          const _iccAplic=_aum?loadICC().some(i=>i.planilla===c.tri&&i.aumentaEn===_aum):true;
-          if(_pln&&c.tri===_pln&&!_iccAplic) return '<span style="color:#d97706;font-size:12px;font-weight:700">⏳ Sin ICC</span>';
+          if(_esperaIcc(c)) return '<span style="color:#d97706;font-size:12px;font-weight:700">⏳ Sin ICC</span>';
           if(c.pago) return fmtPeso(montoCobrable(c).total);
           if(esPrimeraCuotaFutura(c)) return fmtPeso(montoCobrable(c).total);
           const m=calcInteresAuto(montoCobrable(c).total);
@@ -17138,14 +17130,7 @@ function iccYaAplicadoEsteMes(){
   // Usa el mes del cierre para determinar si ya se aplico el ICC del mes siguiente
   const cf = loadCierreFinal();
   const icc = loadICC();
-  if(cf&&cf.mes!==undefined){
-    const nextMesIdx=(cf.mes+1)%12;
-    const aumentaEn=(ICC_MAP[cf.mes]||{}).aumentaEn;
-    const planillaEsp=(ICC_MAP[cf.mes]||{}).planillaVal;
-    if(aumentaEn&&planillaEsp){
-      return icc.some(i=>i.planilla===planillaEsp&&i.aumentaEn===aumentaEn);
-    }
-  }
+  if(cf&&cf.mes!==undefined&&cf.anio) return !!getIccDeHistorial(Number(cf.mes),Number(cf.anio));   // v1.0731: con su año
   // Fallback al mes actual del calendario
   const hoy=new Date();
   const mesKey=getMesKey(hoy);
@@ -17167,10 +17152,26 @@ function getIccDeHistorial(mes0indexed, anio){
   // El ICC aplicado de ESE mes y ESE año (Lista 2). v1.0722: antes miraba solo el nombre del mes ("Diciembre") y en
   // diciembre 2026 tomó el de diciembre 2025 (2,5%) como si fuera de este año.
   if(!(anio>0)) return null;
-  const icc = loadICC();
+  return loadICC().find(x => _esIccDe(x,mes0indexed,anio)) || null;
+}
+// v1.0731 (Marcos: "ver si se rompe algo antes de que sea 2027"): el aumento se reconoce por el mes Y el año de su ICC. Antes, para
+// saber si ya estaba aplicado, se miraba solo a qué mes le sube ("Enero"): el de enero 2026 hacía creer que el de enero 2027 ya estaba.
+// 6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse
+function _esIccDe(e, mes0indexed, anio){
   const mesKey = anio+'-'+String(mes0indexed+1).padStart(2,'0');
-  const mesNombre = MESES[mes0indexed]+' '+anio;
-  return icc.find(x => x && (x.mesKey===mesKey || String(x.mes||'').trim()===mesNombre)) || null;
+  return !!e && (e.mesKey===mesKey || String(e.mes||'').trim()===MESES[mes0indexed]+' '+anio);
+}
+// ¿A este lote le toca aumento por ICC? En pesos y activo (o préstamo que se absorbe). Los lotes en dólares no aumentan.
+// 6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse
+function _recibeIcc(c){ return c.moneda!=='USD' && (c.est==='activo'||(c.est==='finalizado'&&!!c.autopago)); }
+// ¿Este lote espera un aumento que todavía no se aplicó? El ICC del mes cerrado le sube al mes siguiente
+// (cerrado Diciembre 2026 → el grupo de Enero espera el ICC de Diciembre 2026).
+// 6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse
+function _esperaIcc(c){
+  const cf = loadCierreFinal();
+  const mes = cf ? Number(cf.mes) : -1, anio = cf ? Number(cf.anio) : 0;
+  const info = ICC_MAP[mes];
+  return !!(info && c.tri===info.planillaVal && _recibeIcc(c) && anio>0 && !getIccDeHistorial(mes,anio));
 }
 
 function renderTrimestreMeses(mesPublicacion, pctActualFromFetch, anio){
@@ -17541,20 +17542,19 @@ function aplicarICC(){
   const info=ICC_MAP[mesEnCurso];
   if(!info){alert('No se pudo determinar la planilla.');return;}
   const planilla=info.planillaVal;
-  const yaAplicado=loadICC().some(i=>i.planilla===planilla&&i.aumentaEn===info.aumentaEn);
+  const yaAplicado=!!getIccDeHistorial(mesEnCurso, anioEnCurso);   // v1.0731: con su año
   if(yaAplicado){alert('Ya se aplicó el incremento de '+info.aumentaEn+'.');return;}
 
   // ── Total trimestral: suma exacta de los 3 meses registrados en Lista 1 ──
   const totalTri=parseFloat(tri1.entradas.reduce((s,e)=>s+(Number(e.pct)||0),0).toFixed(2));
 
   const data=loadData();
-  const cnt=data.filter(c=>c.moneda!=='USD'&&c.tri===planilla&&(c.est==='activo'||(c.est==='finalizado'&&c.autopago))).length;
+  const cnt=data.filter(c=>c.tri===planilla&&_recibeIcc(c)).length;
   if(cnt===0){alert('No hay clientes activos con planilla '+planilla+'.');return;}
   // Ejecutar el incremento sobre la misma lectura de datos (sin doble loadData)
   let aplicados=0;
   data.forEach(c=>{
-    if(c.moneda==='USD') return; // los lotes en dólares NO reciben ICC
-    if(c.tri===planilla&&(c.est==='activo'||(c.est==='finalizado'&&c.autopago))){
+    if(c.tri===planilla&&_recibeIcc(c)){   // los lotes en dólares NO reciben ICC
       c.monto=Math.round(c.monto*(1+totalTri/100));
       aplicados++;
     }
@@ -17562,7 +17562,7 @@ function aplicarICC(){
   if(aplicados===0){alert('No se encontraron clientes con planilla '+planilla+'.');return;}
   saveData(data);
   const mesEnCursoNombre=MESES[mesEnCurso];
-  const icc=loadICC().filter(i=>!(i.planilla===planilla&&i.aumentaEn===info.aumentaEn));
+  const icc=loadICC().filter(i=>!_esIccDe(i, mesEnCurso, anioEnCurso));   // v1.0731: antes sacaba de la lista también el de ese mes del año pasado
   icc.unshift({pct:pctMes,totalTri,planilla,planillaNombre:info.planillaNombre,
     mes:mesEnCursoNombre+' '+anioEnCurso,aumentaEn:info.aumentaEn,
     mesKey:anioEnCurso+'-'+String(mesEnCurso+1).padStart(2,'0'),cnt:aplicados,ts:new Date().toISOString()});
@@ -17609,7 +17609,7 @@ function iccPctEditado(){
   // El color: ICC_MAP[mes operativo] → aumenta el mes siguiente
   const info = ICC_MAP[mesIdx];
   const data = loadData();
-  const cnt = data.filter(c => c.tri === info.planillaVal && (c.est==='activo'||(c.est==='finalizado'&&c.autopago))).length;
+  const cnt = data.filter(c => c.tri === info.planillaVal && _recibeIcc(c)).length;   // v1.0731: sin los lotes en dólares (contaba 114 y se aplicaba a 99)
   preview.style.display = 'block';
   preview.innerHTML = '<strong>Total trimestral: ' + totalTri + '%</strong> &middot; Se aplicar&aacute; a <strong>' + cnt + ' clientes</strong> de planilla <strong>' + info.planillaNombre + '</strong> &middot; Montos de <strong>' + info.aumentaEn + '</strong> actualizados.';
 }
@@ -17718,17 +17718,11 @@ function initCobLoteFilter(){
 // 6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse
 function renderColab(){
   // v1.0398: el colaborador no ve nada hasta que el admin guarde el respaldo del mes
-  if(!hitoHecho('inicio')){
-    const el=document.getElementById('colab-main');
-    if(el){
-      el.innerHTML='<div style="max-width:460px;margin:60px auto;padding:26px;background:var(--surface);border:2px solid #dc2626;border-radius:14px;text-align:center">'
-        +'<div style="font-size:44px;margin-bottom:10px">🔒</div>'
-        +'<div style="font-size:19px;font-weight:800;margin-bottom:10px">Cobro no habilitado</div>'
-        +'<div style="font-size:14px;color:var(--text2);line-height:1.6">El administrador todavía no verificó los totales del mes.<br><br>Una vez que lo haga, vas a poder registrar cobros normalmente.</div>'
-        +'</div>';
-    }
-    return;
-  }
+  // v1.0731: el cartel tapa la lista, no la borra. Antes la borraba y, al habilitarse el mes, esta pantalla fallaba hasta recargar:
+  // el cajero seguía viendo "no habilitado" y un cobro hecho en esa pestaña quedaba a medias (pago, pero sin Caja Física ni saldo).
+  const _main=document.getElementById('colab-main'), _trabado=!hitoHecho('inicio');
+  if(_main) _main.classList.toggle('trabado',_trabado);
+  if(_trabado){ if(window.cobDetalleId){ _colabDesbloquearLista(); volverColab(); } return; }   // si había un lote abierto, se cierra (sus montos son del mes anterior)
   const data=loadData();
   const q=(document.getElementById('c-search')?.value||'').toLowerCase();
   const etapa=document.getElementById('c-etapa')?.value||'';
@@ -17864,19 +17858,21 @@ function volverColab(){
   renderColab();
 }
 
-function getProximoIncrementoHtml(tri){
+// v1.0731: mira el mes que se cobra (no el del calendario) y el ICC con su año; antes nunca decía "ICC aplicado este mes".
+function getProximoIncrementoHtml(c){
   try{
-    const hoy=new Date();const mesIdx=hoy.getMonth();
+    if(c.moneda==='USD') return '';   // los lotes en dólares no aumentan por ICC
+    const tri=c.tri, {mesIdx,anio}=_mesOperativoAncla();
     const planillaMeses={'Mar-Jun-Sep-Dic':[2,5,8,11],'Feb-May-Ago-Nov':[1,4,7,10],'Ene-Abr-Jul-Oct':[0,3,6,9]};
     const meses=planillaMeses[tri]||[];if(!meses.length)return '';
-    const icc=loadICC();
-    const yaAplicado=icc.some(x=>{const d=new Date(x.ts||'');return d.getFullYear()===hoy.getFullYear()&&d.getMonth()===mesIdx&&(x.planillaNombre===tri||x.planilla===tri.split('-')[0]);});
+    const _ant=anio*12+mesIdx-1;   // el aumento de este mes sale del ICC del mes anterior
+    const yaAplicado=!!getIccDeHistorial(_ant%12,Math.floor(_ant/12));
     if(meses.includes(mesIdx)){
       if(yaAplicado)return '<div style="background:var(--green-bg);border:1px solid var(--green-border);color:var(--green);font-weight:700;border-radius:6px;padding:5px 10px;font-size:11px;color:var(--green);margin-top:6px">✓ ICC aplicado este mes</div>';
       return '<div style="background:#fff3cd;border:1px solid #ffc107;border-radius:6px;padding:5px 10px;font-size:11px;color:var(--amber);margin-top:6px;font-weight:600">⚡ Este mes aumenta — verificar ICC</div>';
     }
     const next=meses.find(m=>m>mesIdx)??meses[0];
-    const nextAnio=next>mesIdx?hoy.getFullYear():hoy.getFullYear()+1;
+    const nextAnio=next>mesIdx?anio:anio+1;
     return '<div style="font-size:11px;color:var(--text2);margin-top:4px">Próximo incremento: '+MESES[next]+' '+nextAnio+'</div>';
   }catch(e){return '';}
 }
@@ -19063,16 +19059,19 @@ function marcarPago(id, interesOverride){
 
   addHist('pago','Pago — '+c.mz+' Lote '+c.lote+' — '+c.titular+' — Cuota '+c.ca+'/'+c.ct+' — '+fmtPeso(_mc.base)+(_mc.adicional?' + escalón '+fmtPeso(_mc.adicional):'')+(interes?' + interés '+fmtPeso(interes):'')+(_aMora?' → Caja de Mora (mes rendido en la oficina)':''),id);
   // Toast confirmación
-  const _cf2=loadCierreFinal();
-  const _mesNombreToast=_cf2&&_cf2.mesNombre?_cf2.mesNombre:MESES_NOMBRE[new Date().getMonth()]+' '+new Date().getFullYear();
-  setTimeout(()=>mostrarToastCobro('Cuota '+_mesNombreToast+' cobrada'),50);
-  if(document.getElementById('colab-detalle')&&document.getElementById('colab-detalle').style.display!=='none'){
-    renderDetColab(id);
-  }
-  renderColab();
-  // Refresh admin if open
-  if(adminDetId===id) renderAdminDet(id);
-  if(document.getElementById('atab-lista')&&document.getElementById('atab-lista').style.display!=='none') renderAdminTable();
+  const _mesToast=mesActual()+' '+_mesOperativoAncla().anio;   // v1.0731: el mes que se cobra (antes decía el último mes cerrado)
+  setTimeout(()=>mostrarToastCobro('Cuota '+_mesToast+' cobrada'),50);
+  // v1.0731: de acá para abajo es solo refrescar la pantalla. Si algo falla, el cobro sigue: quien llamó a marcarPago todavía
+  // tiene que anotar la Caja Física, el saldo y la transferencia.
+  try{
+    if(document.getElementById('colab-detalle')&&document.getElementById('colab-detalle').style.display!=='none'){
+      renderDetColab(id);
+    }
+    renderColab();
+    // Refresh admin if open
+    if(adminDetId===id) renderAdminDet(id);
+    if(document.getElementById('atab-lista')&&document.getElementById('atab-lista').style.display!=='none') renderAdminTable();
+  }catch(e){ console.warn('No se pudo refrescar la pantalla después del cobro:',e); }
 }
 marcarPago.__a="6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse";
 function desmarcarPago(id){
