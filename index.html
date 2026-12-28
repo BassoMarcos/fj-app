@@ -1010,7 +1010,7 @@ tr:hover td{background:var(--bg)}
 <script>
 
 // ============== VERSIÓN Y AVISO DE ACTUALIZACIÓN (v1.0656) ==============
-const APP_VERSION='v1.0731';
+const APP_VERSION='v1.0732';
 const _UPD_GRACIA_MIN=5;           // minutos de aviso antes de bloquear la pantalla
 let _updNuevaVersion=null;
 let _updDesde=null;                // cuándo apareció el aviso
@@ -2399,7 +2399,7 @@ function _ultimoPagoPorCliente(bal){
 function _difDelPago(p,bal){
   if(p.difUSD!==undefined) return Number(p.difUSD)||0;
   const t=Date.parse(p.ts||''); if(!t) return null;
-  const cf=(bal.cajaFisica||[]).find(x=>x.id===p.id&&Math.abs(Date.parse(x.ts||'')-t)<120000);
+  const cf=(bal.cajaFisica||[]).find(x=>x.id===p.id&&!x.soloAdelanto&&Math.abs(Date.parse(x.ts||'')-t)<120000);
   if(!cf) return null;
   return Number(cf.difSaldo!==undefined?cf.difSaldo:cf.dif)||0;
 }
@@ -2410,7 +2410,7 @@ function _txtSaldoCuenta(v,cur){
 // v1.0701: el registro de Caja Física de ese pago (mismo cliente, misma hora ±2 min)
 function _cfDelPago(p,bal){
   const t=Date.parse(p.ts||''); if(!t) return null;
-  return (bal.cajaFisica||[]).find(x=>x.id===p.id&&Math.abs(Date.parse(x.ts||'')-t)<120000)||null;
+  return (bal.cajaFisica||[]).find(x=>x.id===p.id&&!x.soloAdelanto&&Math.abs(Date.parse(x.ts||'')-t)<120000)||null;
 }
 // v1.0701: todo lo de un pago para mostrarlo en columnas
 // 6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse
@@ -4536,7 +4536,7 @@ function cobrarPorTransferencia(id){
   elegirTipoTransferencia(id,'admin',undefined);
 }
 // 6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse
-function elegirTipoTransferencia(id,ctx,interes,refiCant){
+function elegirTipoTransferencia(id,ctx,interes,refiCant,solo){   // solo (v1.0732) = {soloAdelanto, adelantos} si se cobran solo adelantos
   let m=document.getElementById('form-cobro-modal');
   if(!m){
     m=document.createElement('div');
@@ -4544,10 +4544,10 @@ function elegirTipoTransferencia(id,ctx,interes,refiCant){
     m.style.cssText='display:none;position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:9999;align-items:center;justify-content:center;padding:16px';
     document.body.appendChild(m);
   }
-  window._fcPend={id,ctx,interes,refiCant};
+  window._fcPend={id,ctx,interes,refiCant,solo};
   m.innerHTML='<div style="background:var(--card);border-radius:14px;max-width:380px;width:100%;padding:1.25rem" onclick="event.stopPropagation()">'
     +'<div style="font-size:16px;font-weight:800;margin-bottom:12px;text-align:center">🏦 ¿Cómo paga la transferencia?</div>'
-    +'<button onclick="fcElegir(\'total\')" style="width:100%;padding:12px;border:2px solid #a78bfa;background:#7c3aed;color:#fff;border-radius:10px;font-weight:800;font-size:14px;cursor:pointer;margin-bottom:8px">Cobro TOTAL por transferencia<br><span style="font-weight:400;font-size:11px;opacity:.85">Toda la cuota transferida (sin efectivo)</span></button>'
+    +'<button onclick="fcElegir(\'total\')" style="width:100%;padding:12px;border:2px solid #a78bfa;background:#7c3aed;color:#fff;border-radius:10px;font-weight:800;font-size:14px;cursor:pointer;margin-bottom:8px">Cobro TOTAL por transferencia<br><span style="font-weight:400;font-size:11px;opacity:.85">'+(solo?'Todo el adelanto transferido':'Toda la cuota transferida')+' (sin efectivo)</span></button>'
     +'<button onclick="fcElegir(\'parcial\')" style="width:100%;padding:12px;border:2px solid #a78bfa;background:none;color:#a78bfa;border-radius:10px;font-weight:800;font-size:14px;cursor:pointer;margin-bottom:8px">Cobro PARCIAL<br><span style="font-weight:400;font-size:11px;opacity:.85">Una parte transferida + el resto en efectivo</span></button>'
     +'<button onclick="cerrarFormCobro()" style="width:100%;padding:9px;border:1px solid var(--border2);background:var(--surface);border-radius:8px;font-weight:700;cursor:pointer">Cancelar</button>'
     +'</div>';
@@ -4559,10 +4559,10 @@ function fcElegir(tipo){
   window._fcPend=null;
   if(p.ctx==='colab'&&tipo==='total'){
     // Colaborador: transferencia TOTAL requiere clave de admin
-    confirmarConClave(()=>abrirFormCobro(p.id,{ctx:p.ctx,transfer:true,transferTipo:'total',interes:p.interes,refiCant:p.refiCant}));
+    confirmarConClave(()=>abrirFormCobro(p.id,{ctx:p.ctx,transfer:true,transferTipo:'total',interes:p.interes,refiCant:p.refiCant,...p.solo}));
     return;
   }
-  abrirFormCobro(p.id,{ctx:p.ctx,transfer:true,transferTipo:tipo,interes:p.interes,refiCant:p.refiCant});
+  abrirFormCobro(p.id,{ctx:p.ctx,transfer:true,transferTipo:tipo,interes:p.interes,refiCant:p.refiCant,...p.solo});
 }
 
 // v1.0688: − / + de la refinanciación en el formulario de cobro (vuelve a armar el formulario con el total nuevo)
@@ -4582,11 +4582,12 @@ function fcRefiModo(modo){
 function fcCambiarMetodo(metodo){
   const x=window._fcCtx; if(!x) return;
   const id=x.id, ctx=x.ctx, interes=x.interes;
+  const _solo=x.solo?{soloAdelanto:true,adelantos:x.adelantos}:undefined;   // v1.0732: sigue siendo un cobro de solo adelantos
   if(metodo==='efectivo'){
-    abrirFormCobro(id,{ctx,interes,refiCant:x.refiCant});
+    abrirFormCobro(id,{ctx,interes,refiCant:x.refiCant,..._solo});
   } else {
     // transferencia: mostrar el submenú total/parcial
-    elegirTipoTransferencia(id,ctx,interes,x.refiCant);
+    elegirTipoTransferencia(id,ctx,interes,x.refiCant,_solo);
   }
 }
 
@@ -4595,26 +4596,29 @@ window._fcCtx=null;
 function abrirFormCobro(id, opts){
   opts=opts||{};
   const c=loadData().find(x=>x.id===id);
-  if(!c||c.pago) return;
-  const _mc=montoCobrable(c);
+  // v1.0732: _solo = se cobran SOLO adelantos (el mes ya está pagado): sin cuota, interés, refinanciación ni saldo de antes.
+  const _solo=!!opts.soloAdelanto, _cRefi=_solo?null:c;
+  if(!c||(_solo?!c.pago:c.pago)) return;
+  const _mc=_solo?{base:0,adicional:0,total:0,escalonActivo:false,hasta:0}:montoCobrable(c);
   // v1.0688: refinanciación — por defecto 1 cuota si debe alguna; se puede cambiar con − / + (opts.refiCant)
-  const _re=refiEstado(c);
+  const _re=refiEstado(_cRefi);
   const _esColabFC=(opts.ctx==='colab');
-  let _refiCant=(opts.refiCant!==undefined&&!_esColabFC)?Math.max(0,Math.min(Math.floor(opts.refiCant)||0,_re.quedan)):refiACobrar(c).cant;
+  let _refiCant=(opts.refiCant!==undefined&&!_esColabFC)?Math.max(0,Math.min(Math.floor(opts.refiCant)||0,_re.quedan)):refiACobrar(_cRefi).cant;
   // v1.0692: modo de la refi (solo admin): total (lo normal) / parcial / no
   let _refiModo=_esColabFC?'total':(opts.refiModo||'total');
   if(_refiModo==='no') _refiCant=0;
   if(_refiModo==='parcial'&&!_refiCant&&_re.activa&&_re.quedan>0) _refiCant=1;
-  const _refiMonto=refiMontoDe(c,_refiCant);
-  const _refiYa=refiYaPagado(c);
-  const mora=(opts.interes!==undefined)?{interes:opts.interes||0,pct:0,dias:0}:(esPrimeraCuotaFutura(c)?{interes:0,pct:0,dias:0}:calcInteresAuto(_mc.total));
-  const adelantos=(typeof _adelantoCuotas!=='undefined'&&Array.isArray(_adelantoCuotas))?[..._adelantoCuotas]:[];
+  const _refiMonto=refiMontoDe(_cRefi,_refiCant);
+  const _refiYa=refiYaPagado(_cRefi);
+  const mora=_solo?{interes:0,pct:0,dias:0}:((opts.interes!==undefined)?{interes:opts.interes||0,pct:0,dias:0}:(esPrimeraCuotaFutura(c)?{interes:0,pct:0,dias:0}:calcInteresAuto(_mc.total)));
+  const adelantos=_solo?[...(opts.adelantos||[])]:((typeof _adelantoCuotas!=='undefined'&&Array.isArray(_adelantoCuotas))?[..._adelantoCuotas]:[]);
+  if(_solo&&!adelantos.length) return;
   const totalAdel=adelantos.reduce((s,q)=>s+(q.monto||0),0);
   const totalCuota=_mc.total+(mora.interes||0)+totalAdel+_refiMonto;
   // v1.0696: si es la ÚLTIMA cuota y tiene saldo en contra, se suma al total (se cobra con la cuota: se puede transferir también)
-  const _secPrev=(c.ca>=c.ct&&c.est==='activo'&&!c.autopago)?Math.max(0,-(Number(c.saldo)||0)):0;
+  const _secPrev=(!_solo&&c.ca>=c.ct&&c.est==='activo'&&!c.autopago)?Math.max(0,-(Number(c.saldo)||0)):0;
   const cur=c.moneda==='USD'?'USD ':'';
-  window._fcCtx={id,totalCuota,secPrev:_secPrev,base:_mc.base,adicional:_mc.adicional,escalonActivo:_mc.escalonActivo,refiMonto:_refiMonto,refiCant:_refiCant,refiModo:_refiModo,refiYa:_refiYa,tBase:totalCuota-_refiMonto+_secPrev,saldoAFavor:Math.max(0,Number(c.saldo)||0),moneda:c.moneda||'ARS',refiProxima:_re.proxima,refiTotal:_re.total,interes:mora.interes||0,moraPct:mora.pct,moraDias:mora.dias,adelantos,totalAdel,cur,transfer:!!opts.transfer,transferTipo:opts.transferTipo||'',ctx:opts.ctx||'admin',moneda:c.moneda||'ARS',opts};
+  window._fcCtx={id,solo:_solo,totalCuota,secPrev:_secPrev,base:_mc.base,adicional:_mc.adicional,escalonActivo:_mc.escalonActivo,refiMonto:_refiMonto,refiCant:_refiCant,refiModo:_refiModo,refiYa:_refiYa,tBase:totalCuota-_refiMonto+_secPrev,saldoAFavor:Math.max(0,Number(c.saldo)||0),moneda:c.moneda||'ARS',refiProxima:_re.proxima,refiTotal:_re.total,interes:mora.interes||0,moraPct:mora.pct,moraDias:mora.dias,adelantos,totalAdel,cur,transfer:!!opts.transfer,transferTipo:opts.transferTipo||'',ctx:opts.ctx||'admin',moneda:c.moneda||'ARS',opts};
   const esTotal=opts.transfer&&opts.transferTipo==='total';
   const esParcial=opts.transfer&&opts.transferTipo!=='total';
   let m=document.getElementById('form-cobro-modal');
@@ -4625,8 +4629,11 @@ function abrirFormCobro(id, opts){
     document.body.appendChild(m);
   }
   const fila=(l,v,color)=>'<div style="display:flex;justify-content:space-between;padding:7px 12px;border-bottom:1px solid var(--border);font-size:13px"><span style="color:'+(color||'var(--text2)')+'">'+l+'</span><span style="font-weight:700;color:'+(color||'var(--text)')+'">'+v+'</span></div>';
-  let desg=fila('Cuota'+( _mc.escalonActivo?' pura':''),cur+fmtPeso(_mc.base));
-  { const _mr=getMesRendido(); if(_mr&&!esTotal&&!esPrimeraCuotaFutura(c)) desg='<div style="padding:8px 12px;border-bottom:1px solid var(--border);font-size:12px;background:rgba(217,119,6,.12);color:#d97706;font-weight:700">🏢 '+_mr.mesNombre+' ya se rindió en la oficina: este pago va a la Caja de Mora (cuota + interés)</div>'+desg; }   // v1.0707
+  let desg=_solo
+    ?fila('⏭ Adelanto de '+_cuantasCuotas(adelantos.length),cur+fmtPeso(totalAdel),'var(--blue)')
+      +'<div style="padding:7px 12px;border-bottom:1px solid var(--border);font-size:12px;color:var(--text2)">Cuota'+(adelantos.length>1?'s ':' ')+_numsAdelanto(adelantos)+' · al precio de hoy'+(adelantos.length>1?': '+cur+fmtPeso(adelantos[0].monto)+' cada una':'')+'</div>'
+    :fila('Cuota'+( _mc.escalonActivo?' pura':''),cur+fmtPeso(_mc.base));
+  { const _mr=getMesRendido(); if(!_solo&&_mr&&!esTotal&&!esPrimeraCuotaFutura(c)) desg='<div style="padding:8px 12px;border-bottom:1px solid var(--border);font-size:12px;background:rgba(217,119,6,.12);color:#d97706;font-weight:700">🏢 '+_mr.mesNombre+' ya se rindió en la oficina: este pago va a la Caja de Mora (cuota + interés)</div>'+desg; }   // v1.0707
   if(_mc.escalonActivo) desg+=fila('🪜 Escalonado','+'+cur+fmtPeso(_mc.adicional),'#0369a1');
   if(_re.activa&&_re.quedan>0&&!_esColabFC){
     // v1.0692: el admin elige Total / Parcial / No paga
@@ -4650,10 +4657,10 @@ function abrirFormCobro(id, opts){
       +'</div>';
   }
   if(mora.interes) desg+=fila('⚠️ Mora'+(mora.pct?' ('+mora.dias+' días × 2% = '+mora.pct+'%)':''),'+'+cur+fmtPeso(mora.interes),'var(--red)');
-  if(totalAdel) desg+=fila('⏭ Adelantos x'+adelantos.length,'+'+cur+fmtPeso(totalAdel),'#0369a1');
+  if(totalAdel&&!_solo) desg+=fila('⏭ Adelantos x'+adelantos.length,'+'+cur+fmtPeso(totalAdel),'#0369a1');
   if(_secPrev) desg+=fila('⚠️ Saldo en contra que debía (última cuota)','+'+cur+fmtPeso(_secPrev),'var(--red)');   // v1.0696
   m.innerHTML='<div style="background:var(--card);border-radius:14px;max-width:420px;width:100%;max-height:92vh;overflow-y:auto;padding:1.25rem" onclick="event.stopPropagation()">'
-    +'<div style="font-size:16px;font-weight:800;margin-bottom:2px">'+(opts.transfer?'🏦 Cobro con transferencia':'✓ Cobrar cuota')+'</div>'
+    +'<div style="font-size:16px;font-weight:800;margin-bottom:2px">'+(_solo?(opts.transfer?'🏦 Adelanto con transferencia':'⏭ Cobrar adelanto'):(opts.transfer?'🏦 Cobro con transferencia':'✓ Cobrar cuota'))+'</div>'
     +'<div style="font-size:12px;color:var(--text2);margin-bottom:10px">'+formatLoteTag(c.mz,c.lote)+' — '+c.titular+'</div>'
     +'<div style="display:flex;gap:6px;margin-bottom:12px">'
       +'<button onclick="fcCambiarMetodo(\'efectivo\')" style="flex:1;padding:9px;border-radius:8px;font-weight:800;font-size:13px;cursor:pointer;border:2px solid '+(opts.transfer?'var(--border2)':'#16a34a')+';background:'+(opts.transfer?'none':'#16a34a')+';color:'+(opts.transfer?'var(--text2)':'#fff')+'">💵 Efectivo</button>'
@@ -4661,15 +4668,15 @@ function abrirFormCobro(id, opts){
     +'</div>'
     +'<div style="background:var(--surface);border:1px solid var(--border);border-radius:10px;overflow:hidden;margin-bottom:10px">'
     +desg
-    +'<div style="display:flex;justify-content:space-between;padding:10px 12px;background:var(--green-bg)"><span style="font-weight:800">'+(_secPrev?'Total a cobrar':'Total cuota')+'</span><span style="font-size:17px;font-weight:800;color:var(--green)">'+cur+fmtPeso(totalCuota+_secPrev)+'</span></div>'
+    +'<div style="display:flex;justify-content:space-between;padding:10px 12px;background:var(--green-bg)"><span style="font-weight:800">'+(_solo?'Total adelanto':(_secPrev?'Total a cobrar':'Total cuota'))+'</span><span style="font-size:17px;font-weight:800;color:var(--green)">'+cur+fmtPeso(totalCuota+_secPrev)+'</span></div>'
     +'</div>'
     +(esTotal?(()=>{const _tb=totalCuota-_refiMonto+_secPrev,debe=Math.round(_tb*1.21),imp=debe-_tb;return '<div style="background:rgba(124,58,237,.10);border:2px solid #a78bfa;border-radius:10px;padding:12px;margin-bottom:10px;text-align:center">'
       +'<div style="font-size:11px;font-weight:700;color:#a78bfa">DEBE TRANSFERIR</div>'
       +'<div style="font-size:24px;font-weight:800;color:#a78bfa">'+cur+fmtPeso(debe)+'</div>'
-      +'<div style="font-size:12px;color:#a78bfa">'+cur+fmtPeso(_tb)+' cuota + '+cur+fmtPeso(imp)+' impuestos 21%</div>'
+      +'<div style="font-size:12px;color:#a78bfa">'+cur+fmtPeso(_tb)+(_solo?' adelanto + ':' cuota + ')+cur+fmtPeso(imp)+' impuestos 21%</div>'
       +(_refiMonto>0?'<div style="font-size:12px;color:#c084fc;margin-top:6px;font-weight:700">💠 + la refinanciación ('+cur+fmtPeso(_refiMonto)+') en EFECTIVO</div>':'')
       +'</div>';})():'')
-    +(esParcial?('<div style="margin-bottom:8px"><div style="font-size:11px;font-weight:700;color:#a78bfa;margin-bottom:3px">🏦 PARTE DE CUOTA POR TRANSFERENCIA</div>'
+    +(esParcial?('<div style="margin-bottom:8px"><div style="font-size:11px;font-weight:700;color:#a78bfa;margin-bottom:3px">'+(_solo?'🏦 PARTE DEL ADELANTO POR TRANSFERENCIA':'🏦 PARTE DE CUOTA POR TRANSFERENCIA')+'</div>'
       +'<input type="text" inputmode="numeric" id="fc-transf" placeholder="$0" oninput="fcFmt(this);fcAutoCompletar(\'transf\');fcRecalc()" style="width:100%;padding:9px 10px;border:2px solid #a78bfa;border-radius:8px;font-size:15px;font-weight:700;background:var(--bg);color:var(--text)">'
       +'<div id="fc-transf-info" style="display:none;font-size:12px;color:#a78bfa;background:rgba(124,58,237,.08);border:1px solid rgba(124,58,237,.35);border-radius:6px;padding:6px 8px;margin-top:4px"></div></div>'):'')
     +((esTotal&&!_refiMonto)?'':('<div style="display:flex;gap:8px;margin-bottom:8px">'
@@ -4681,7 +4688,7 @@ function abrirFormCobro(id, opts){
     +'<button onclick="cerrarFormCobro()" style="flex:1;padding:10px;border:1px solid var(--border2);background:var(--surface);border-radius:8px;font-weight:700;cursor:pointer">Cancelar</button>'
     +'<button id="fc-ok" onclick="fcConfirmar()" '+((esTotal&&!_refiMonto)?'':'disabled')+' style="flex:2;padding:10px;border:none;background:#16a34a;color:#fff;border-radius:8px;font-weight:800;cursor:pointer;opacity:'+((esTotal&&!_refiMonto)?'1':'.4')+'">✓ Confirmar cobro</button>'
     +'</div>'
-    +((opts&&opts.ctx==='colab')?'<button onclick="fcNoCobre()" style="width:100%;margin-top:8px;padding:9px;border:1.5px solid #dc2626;background:none;color:#dc2626;border-radius:8px;font-weight:700;cursor:pointer;font-size:13px">✗ No cobré la cuota</button>':'')
+    +((opts&&opts.ctx==='colab'&&!_solo)?'<button onclick="fcNoCobre()" style="width:100%;margin-top:8px;padding:9px;border:1.5px solid #dc2626;background:none;color:#dc2626;border-radius:8px;font-weight:700;cursor:pointer;font-size:13px">✗ No cobré la cuota</button>':'')
     +'</div>';
   m.style.display='flex';
   m.onclick=cerrarFormCobro;
@@ -4744,14 +4751,14 @@ function fcRecalc(){
     if(t>0){
       const debe=Math.round(t*1.21), imp=debe-t;
       info.style.display='block';
-      info.innerHTML='Debe transferir: <strong>'+x.cur+fmtPeso(debe)+'</strong> ('+x.cur+fmtPeso(t)+' cuota + '+x.cur+fmtPeso(imp)+' impuestos 21%)';
+      info.innerHTML='Debe transferir: <strong>'+x.cur+fmtPeso(debe)+'</strong> ('+x.cur+fmtPeso(t)+(x.solo?' adelanto + ':' cuota + ')+x.cur+fmtPeso(imp)+' impuestos 21%)';
     } else info.style.display='none';
   }
   const live=document.getElementById('fc-live');
   const ok=document.getElementById('fc-ok');
   const completo=!fcVacio(eStr)&&!fcVacio(vStr)&&(!x.transfer||t>0);
   let valido=completo&&e>=0&&v>=0&&(!x.transfer||t<=_tb);
-  if(x.transfer&&t>_tb){ if(live){live.style.background='var(--red-bg)';live.style.color='var(--red)';live.textContent=(_tb<x.totalCuota?'La transferencia solo puede cubrir la cuota: la refinanciación va en efectivo':'La transferencia no puede superar el total de la cuota');} if(ok){ok.disabled=true;ok.style.opacity='.4';} return; }
+  if(x.transfer&&t>_tb){ if(live){live.style.background='var(--red-bg)';live.style.color='var(--red)';live.textContent=(_tb<x.totalCuota?'La transferencia solo puede cubrir la cuota: la refinanciación va en efectivo':'La transferencia no puede superar el total '+(x.solo?'del adelanto':'de la cuota'));} if(ok){ok.disabled=true;ok.style.opacity='.4';} return; }
   if(!completo){ if(live){live.style.background='var(--surface)';live.style.color='var(--text2)';live.textContent='Completá los campos'+(x.transfer?' (transferencia, entregó y vuelto)':' (entregó y vuelto, 0 si no hubo)');} if(ok){ok.disabled=true;ok.style.opacity='.4';} return; }
   const neto=t+e-v;
   const _p=_fcCalcRefi(x,neto), dif=_p.difTotal;   // v1.0692: refi parcial (admin) + freno · v1.0696: contra el total (con lo que debía)
@@ -4783,6 +4790,7 @@ function fcConfirmar(){
   const neto=t+e-v;
   const _p=_fcCalcRefi(x,neto), dif=_p.dif;   // v1.0692
   { const _dT=_p.difTotal; const _fr=_dT<0?_frenoCobro(-_dT,x.saldoAFavor,x.moneda):''; if(_fr){ alert(_fr); return; } if(_dT<0&&!_confirmarFaltanteAdmin(-_dT,x.saldoAFavor,x.moneda)) return; }   // v1.0696: contra el total
+  if(x.solo){ _fcConfirmarAdelanto(x,{t,e,v,dif,fullTransf:!!x.transfer&&t>=_tb}); return; }   // v1.0732: no toca el pago del mes
   // v1.0693: si pagó de menos, lo que falta sale primero del INTERÉS: la Caja de Mora anota el interés que entró de
   // verdad y la Caja Física cuadra con eso. El saldo en contra del cliente queda igual (dif).
   const _absInt=Math.min(x.interes||0, Math.max(0,-dif)), _intEf=(x.interes||0)-_absInt;
@@ -4854,6 +4862,44 @@ function fcConfirmar(){
   if(x.ctx==='colab'){ if(typeof renderDetColab==='function') renderDetColab(id); }
   else { if(typeof renderAdminDet==='function') renderAdminDet(id); if(typeof renderAdminTable==='function') renderAdminTable(); }
 }
+// v1.0732: confirma un cobro de SOLO adelantos (ver "COBRAR SOLO ADELANTOS"). p = {t, e, v, dif, fullTransf}: lo
+// transferido, lo que entregó, el vuelto, la diferencia y si fue todo por transferencia.
+// 6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse
+function _fcConfirmarAdelanto(x, p){
+  if(_bloqueaCobroSinRespaldo()) return;
+  const id=x.id, c=loadData().find(cl=>cl.id===id);
+  const volver=()=>{
+    if(x.ctx==='colab'){ if(typeof renderDetColab==='function') renderDetColab(id); }
+    else { if(typeof renderAdminDet==='function') renderAdminDet(id); if(typeof renderAdminTable==='function') renderAdminTable(); }
+  };
+  // Se mira de nuevo al confirmar: otra compu pudo cobrar, aprobar un adelanto o aplicar un aumento mientras tanto.
+  const no=_porQueNoAdelanta(c, x.adelantos);
+  if(no){ cerrarFormCobro(); alert(no); volver(); return; }
+  const ts=new Date().toISOString(), fecha=new Date().toLocaleDateString('es-AR'), n=x.adelantos.length;
+  // El adelanto y su plata llevan la misma hora (ts) y soloAdelanto: así se lo puede sacar entero sin tocar el pago del mes.
+  registrarAdelanto(id, x.adelantos, {ts, fecha, dif:p.dif, medio:p.fullTransf?'transferencia':(p.t>0?'mixto':'efectivo')});
+  const bal=loadBalances(), quien={id,mz:c.mz,lote:c.lote,titular:c.titular,moneda:c.moneda||'ARS'};
+  if(p.t>0){
+    const imp=Math.round(p.t*1.21)-p.t;
+    (bal.transferencias=bal.transferencias||[]).push({...quien,cuotaParte:p.t,impuesto:imp,totalTransferido:p.t+imp,parcial:!p.fullTransf,rellenado:0,ts,fecha,soloAdelanto:true});
+    addHist('pago','🏦 Transferencia '+(p.fullTransf?'TOTAL':'PARCIAL')+' (adelanto) — '+c.mz+' Lote '+c.lote+' — '+x.cur+fmtPeso(p.t)+' + imp. 21% '+x.cur+fmtPeso(imp),id);
+  }
+  // Caja Física: igual que en el cobro de la cuota (al efectivo se le resta el adelanto, que es de otra caja), sin cuota.
+  (bal.cajaFisica=bal.cajaFisica||[]).push({...quien,cuotaLista:0,adelanto:x.totalAdel,cuotasAdel:x.adelantos.map(q=>q.num),refi:0,moraInteres:0,transferido:p.t,transfTotal:p.fullTransf,entrego:p.e,vuelto:p.v,efectivo:p.e-x.totalAdel,dif:p.dif,difSaldo:p.dif,ts,fecha,soloAdelanto:true});
+  saveBalances(bal);
+  if(p.dif!==0){
+    // Al saldo del cliente. saldoDifUltimoCobro NO se toca: es de la cuota del mes (si la desmarcan, se revierte solo eso).
+    const data=loadData(), c2=data.find(cl=>cl.id===id);
+    if(c2){ c2.saldo=(Number(c2.saldo)||0)+p.dif; saveData(data); }
+    addHist('pago',(p.dif>0?'SAF ':'SEC ')+x.cur+fmtPeso(Math.abs(p.dif))+' — '+c.mz+' Lote '+c.lote+' (adelanto, cargado al saldo)',id);
+    registrarSafSec(c,p.dif,ts,fecha);
+  }
+  _adelantoCuotas=[]; _adelantoVerMas=5;
+  cerrarFormCobro();
+  volver();
+  mostrarToastCobro('Adelanto cobrado: '+_cuantasCuotas(n)+' — '+x.cur+fmtPeso(x.totalAdel));
+}
+_fcConfirmarAdelanto.__a="6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse";
 
 function desbloquearCuotaActual(){
   confirmarConClave(()=>{
@@ -7023,7 +7069,7 @@ function _auditarPagosVsCaja(){
   (bal.abierto||[]).forEach(p=>{ enCaja[p.id]=(enCaja[p.id]||0)+(p.monto||0); });
   (bal.cierres||[]).forEach(ci=>(ci.pagos||[]).forEach(p=>{ enCaja[p.id]=(enCaja[p.id]||0)+(p.monto||0); }));
   (bal.agrimensores||[]).forEach(p=>{ if(!p.esMora) enCaja[p.id]=(enCaja[p.id]||0)+(p.monto||0); });
-  (bal.transferencias||[]).forEach(p=>{ enCaja[p.id]=(enCaja[p.id]||0)+(p.cuotaParte||p.monto||0); });
+  (bal.transferencias||[]).forEach(p=>{ if(!p.soloAdelanto) enCaja[p.id]=(enCaja[p.id]||0)+(p.cuotaParte||p.monto||0); });   // v1.0732: un adelanto aparte no es el pago del mes
   { const _m=_mesQueSeCierra(), _mn=MESES_NOMBRE[_m.mes]+' '+_m.anio;   // v1.0707: los cobrados con el mes rendido (Caja de Mora)
     loadMora().forEach(p=>{ if(p&&p.postCierre&&p.mesNombre===_mn) enCaja[p.id]=(enCaja[p.id]||0)+(p.cuota||p.cuotaAgrimensor||0); }); }
 
@@ -7707,6 +7753,9 @@ function _filasRegE4(mes, fuentes, conSinCaja, conCaja){
   caja.filter(enMes).forEach(p=>{
     if(p.rellenadoMonto>0&&p.transfTotal===undefined) return;   // relleno de una transferencia vieja: no es un cobro
     const c=cl(p.id);
+    // v1.0732: un adelanto cobrado aparte es su propio renglón, sin cuota ni valor (no es el pago del mes).
+    if(p.soloAdelanto){ filas.push({id:p.id,mz:p.mz,lote:p.lote,titular:c.titular||p.titular,moneda:p.moneda,ts:p.ts,cuota:null,ct:null,valor:null,
+      entrego:(p.entrego||0)+(p.transferido||0),vuelto:p.vuelto||0,transferido:p.transferido||0,interes:0,adelanto:p.adelanto||0,refi:0,soloAdelanto:true,cuotasAdel:p.cuotasAdel||[]}); return; }
     conCaja.add(p.id);
     filas.push({id:p.id,mz:p.mz,lote:p.lote,titular:c.titular||p.titular,moneda:p.moneda,ts:p.ts,cuota:cuotaDe(c),ct:c.ct,valor:p.cuotaLista||0,
       entrego:(p.entrego||0)+(p.transferido||0),vuelto:p.vuelto||0,transferido:p.transferido||0,interes:p.moraInteres||0,adelanto:p.adelanto||0,refi:p.refi||0});
@@ -7732,7 +7781,7 @@ function _registroE4(clave){
   const g=_regE4Meses()[clave], guardadas=_arrRegE4(g&&g.filas);
   let filas=guardadas;
   if(clave===vivo.clave){
-    const conCaja=guardadas.filter(f=>!f.deMora&&!f.sinCaja).map(f=>f.id);
+    const conCaja=guardadas.filter(f=>!f.deMora&&!f.sinCaja&&!f.soloAdelanto).map(f=>f.id);
     filas=_unirFilasRegE4(guardadas,_filasRegE4(vivo,null,true,conCaja));
   }
   const orden={'E4-M5':1,'E4-M4':2,'E4-M3':3,'E4-M1':4};   // igual que la lista de Clientes
@@ -7807,7 +7856,7 @@ function _notasRegE4(f, ocultas){
   const add=(tipo,txt)=>{ const k=f.id+'|'+f.ts+'|'+tipo; if(!ocultas.has(k)) n.push({k,txt}); };
   if(f.sinCaja) add('sincaja','Marcado como pagado sin registro en la Caja Física');
   if(f.transferido) add('transf','Transferencia '+din(f.transferido)+' + 21%');
-  if(f.adelanto) add('adelanto','Adelanto '+din(f.adelanto));
+  if(f.adelanto) add('adelanto',(f.soloAdelanto?_txtAdelanto(f.cuotasAdel):'Adelanto')+' '+din(f.adelanto));
   if(f.refi) add('refi','Refinanciación '+din(f.refi));
   return n;
 }
@@ -7836,7 +7885,7 @@ async function generarPDFRegistroE4(soloTest){
   const tabla=(lista,y,conMes)=>{ const n=conMes?1:0, anchoTit=ANCHO_TIT-(conMes?ANCHO_MES:0); doc.autoTable({
     startY:y, margin:{left:M,right:M,bottom:16}, tableWidth:ANCHO, rowPageBreak:'avoid',   // v1.0730: una fila nunca se parte entre dos hojas
     head:[['Lote','Titular',...(conMes?['Mes']:[]),'Cuota','Valor cuota','Entregó','Vuelto']],
-    body:lista.map(f=>[formatLoteTag(f.mz,f.lote),{content:f.titular||'',notas:notas(f)},...(conMes?[f.deMora||'']:[]),f.cuota+'/'+(f.ct||''),din(f,f.valor),din(f,_entregoRegE4(f)),din(f,f.vuelto)]),
+    body:lista.map(f=>[formatLoteTag(f.mz,f.lote),{content:f.titular||'',notas:notas(f)},...(conMes?[f.deMora||'']:[]),f.soloAdelanto?'—':f.cuota+'/'+(f.ct||''),din(f,f.valor),din(f,_entregoRegE4(f)),din(f,f.vuelto)]),
     styles:{fontSize:9,cellPadding:2.2,overflow:'linebreak',lineColor:[229,231,235],lineWidth:0.1,textColor:[30,30,30]},
     headStyles:{fillColor:[68,64,60],textColor:255,fontStyle:'bold',fontSize:8.5},
     alternateRowStyles:{fillColor:[250,250,249]},
@@ -7892,7 +7941,7 @@ function _pantallaRegistroE4(){
     +'<td style="'+td+';font-weight:700;white-space:nowrap">'+formatLoteTag(f.mz,f.lote)+'</td>'
     +'<td style="'+td+'">'+(f.titular||'')+notas(f)+'</td>'
     +(conMes?'<td style="'+td+';white-space:nowrap">'+(f.deMora||'')+'</td>':'')
-    +'<td style="'+td+';text-align:center;white-space:nowrap"><b>'+f.cuota+'</b><span style="color:var(--text2);font-size:11px">/'+(f.ct||'')+'</span></td>'
+    +'<td style="'+td+';text-align:center;white-space:nowrap">'+(f.soloAdelanto?'—':'<b>'+f.cuota+'</b><span style="color:var(--text2);font-size:11px">/'+(f.ct||'')+'</span>')+'</td>'
     +'<td style="'+td+';text-align:right;white-space:nowrap">'+din(f,f.valor)+'</td>'
     +'<td style="'+td+';text-align:right;white-space:nowrap;font-weight:700">'+din(f,_entregoRegE4(f))+'</td>'
     +'<td style="'+td+';text-align:right;white-space:nowrap">'+din(f,f.vuelto)+'</td>'
@@ -8103,11 +8152,18 @@ function renderBalances(seccion){
       const adelInfo=(p.adelanto>0&&p.moneda!=='USD')?'<div style="font-size:10.5px;color:var(--blue);margin-top:2px">⏭ incluye adelanto '+(p.moneda==='USD'?'USD ':'')+fmtPeso(p.adelanto)+'</div>':'';
       return _filaPagoHtml(p,c,bal,_ultPag,adelInfo);
     };
+    // v1.0732: adelantos cobrados aparte (sin la cuota del mes) desde el último cierre de esa moneda: se muestran con los
+    // demás adelantos, sin sumar, para saber de qué es esa plata. (Los de transferencia total están en Transferencias.)
+    const solosDe=usd=>{
+      const desde=cierres.reduce((m,ci)=>(ci.moneda||'ARS')===(usd?'USD':'ARS')&&String(ci.ts||'')>m?String(ci.ts):m,'');
+      return (bal.cajaFisica||[]).filter(p=>p.soloAdelanto&&!p.transfTotal&&!p.tsTransf&&(p.moneda==='USD')===usd&&String(p.ts)>desde);
+    };
+    const solosP=solosDe(false), solosU=solosDe(true);
     // Divide una lista (de una moneda) en normales y agrimensores, y arma su HTML
     const seccionMoneda=(lista,esUSDcaja)=>{
       const norm=lista.filter(p=>!esAgrimensor(p.id));
       const agr=lista.filter(p=>esAgrimensor(p.id));
-      const adel=lista.filter(p=>(p.adelanto||0)>0);
+      const adel=[...lista,...(esUSDcaja?solosU:solosP)].filter(p=>(p.adelanto||0)>0);
       const totNorm=norm.reduce((s,p)=>s+(p.monto||0),0);
       const totAgr=agr.reduce((s,p)=>s+(p.monto||0),0);
       const totAdel=adel.reduce((s,p)=>s+(p.adelanto||0),0);
@@ -8129,7 +8185,7 @@ function renderBalances(seccion){
           +'<span>⏭ Adelantos (informativo)</span><span>'+cur+fmtPeso(totAdel)+'</span></div>';
         h+=adel.slice().reverse().map(p=>{
           const c=data.find(x=>x.id===p.id)||{mz:'?',lote:'?',titular:p.id};
-          return '<div style="display:flex;justify-content:space-between;font-size:12px;padding:4px 0;color:var(--text2)"><span>'+formatLoteTag(c.mz,c.lote)+' — '+(c.titular||'')+'</span><span style="color:var(--blue);font-weight:700">'+cur+fmtPeso(p.adelanto)+'</span></div>';
+          return '<div style="display:flex;justify-content:space-between;font-size:12px;padding:4px 0;color:var(--text2)"><span>'+formatLoteTag(c.mz,c.lote)+' — '+(c.titular||'')+(p.soloAdelanto?' <span style="color:var(--text3)">· cobrado aparte</span>':'')+'</span><span style="color:var(--blue);font-weight:700">'+cur+fmtPeso(p.adelanto)+'</span></div>';
         }).join('');
       }
       return h;
@@ -8157,7 +8213,7 @@ function renderBalances(seccion){
           <div style="font-size:15px;font-weight:800">${fmtPeso(totalP)}</div>
         </div>
         <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--r);padding:1rem">
-          ${abPesos.length?seccionMoneda(abPesos,false):'<div style="font-size:13px;color:var(--text2)">Sin pagos</div>'}
+          ${abPesos.length||solosP.length?seccionMoneda(abPesos,false):'<div style="font-size:13px;color:var(--text2)">Sin pagos</div>'}
           ${abPesos.length?`<div style="display:flex;justify-content:space-between;font-weight:700;font-size:14px;padding-top:10px;margin-top:6px;border-top:2px solid var(--border)"><span>Total pesos</span><span>${fmtPeso(totalP)}</span></div>`:''}
         </div>
       </div>
@@ -8169,7 +8225,7 @@ function renderBalances(seccion){
           <div style="font-size:15px;font-weight:800;color:var(--green)">USD ${fmtPeso(totalU)}</div>
         </div>
         <div style="background:var(--green-bg);border:1px solid var(--green-border);color:var(--green);font-weight:700;border-radius:var(--r);padding:1rem">
-          ${abUSD.length?seccionMoneda(abUSD,true):'<div style="font-size:13px">Sin pagos</div>'}
+          ${abUSD.length||solosU.length?seccionMoneda(abUSD,true):'<div style="font-size:13px">Sin pagos</div>'}
           ${abUSD.length?`<div style="display:flex;justify-content:space-between;font-weight:700;font-size:14px;padding-top:10px;margin-top:6px;border-top:2px solid var(--green-border)"><span>Total USD</span><span>USD ${fmtPeso(totalU)}</span></div>`:''}
         </div>
       </div>
@@ -8201,7 +8257,7 @@ function renderBalances(seccion){
                 <span style="font-weight:800;color:#a78bfa">${t.moneda==='USD'?'USD ':''}${fmtPeso(t.totalTransferido||0)}</span>
               </div>
               <div style="display:flex;justify-content:space-between;align-items:center">
-                <div style="font-size:11px;color:var(--text2)">${fmtPeso(t.cuotaParte||0)} cuota + ${fmtPeso(t.impuesto||0)} imp. 21% · ${t.fecha||''}${(t.rellenado||0)>0?' · 💧 rellenada '+fmtPeso(t.rellenado)+((t.rellenado||0)>=(t.cuotaParte||0)?' ✓':''):''}</div>
+                <div style="font-size:11px;color:var(--text2)">${fmtPeso(t.cuotaParte||0)} ${t.soloAdelanto?'adelanto':'cuota'} + ${fmtPeso(t.impuesto||0)} imp. 21% · ${t.fecha||''}${(t.rellenado||0)>0?' · 💧 rellenada '+fmtPeso(t.rellenado)+((t.rellenado||0)>=(t.cuotaParte||0)?' ✓':''):''}</div>
                 ${((t.rellenado||0)<(t.cuotaParte||0))?`<button onclick="rellenarTransferencia('${t.ts}')" style="background:none;border:1.5px solid #a78bfa;color:#a78bfa;padding:3px 10px;border-radius:99px;font-size:10px;font-weight:700;cursor:pointer">💧 Rellenar</button>`:''}
               </div>
             </div>`).join('')}`:''}
@@ -8267,10 +8323,10 @@ function renderBalances(seccion){
       return `<div style="padding:8px 10px;border-bottom:1px solid var(--border);font-size:13px;${esParcial?'border-left:4px solid #7c3aed;':marcar?'background:'+(dif>0?'var(--green-bg)':'var(--red-bg)')+';border-left:4px solid '+(dif>0?'var(--green)':'var(--red)')+';':''}">
         <div style="display:flex;justify-content:space-between">
           <span style="font-weight:600"><input type="checkbox" ${_cfExcluido(p)?'':'checked'} onchange="toggleCFPago('${_cfKey(p)}')" title="Destildá para excluirlo del total" style="width:14px;height:14px;cursor:pointer;margin-right:6px;vertical-align:middle">${formatLoteTag(p.mz,p.lote)} — ${p.titular||''} ${hora?'<span style=\"font-size:10px;color:var(--text3);font-weight:400\">'+hora+'</span>':''}${badgeTransf}${_cfExcluido(p)?' <span style=\"font-size:9px;background:var(--hov);color:var(--text3);padding:1px 6px;border-radius:3px;font-weight:700\">excluido</span>':''}</span>
-          <span style="font-weight:800">${p.moneda==='USD'?'USD ':''}${fmtPeso(p.efectivo||0)} <span style="font-weight:400;color:var(--text2);font-size:11px">efectivo</span></span>
+          <span style="font-weight:800${p.soloAdelanto?';color:var(--blue)':''}">${p.moneda==='USD'?'USD ':''}${fmtPeso((p.soloAdelanto?p.adelanto:p.efectivo)||0)} <span style="font-weight:400;color:var(--text2);font-size:11px">${p.soloAdelanto?'adelanto'+(p.efectivo?' '+(p.efectivo>0?'+ ':'− ')+fmtPeso(Math.abs(p.efectivo))+' efectivo':''):'efectivo'}</span></span>
         </div>
         <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--text2);margin-top:2px">
-          <span>Cuota ${fmtPeso(p.cuotaLista||0)}${(p.adelanto||0)>0?' <span style="color:var(--blue)">+ adelanto '+fmtPeso(p.adelanto)+'</span>':''}${(p.moraInteres||0)>0?' <span style="color:var(--red)">+ mora '+fmtPeso(p.moraInteres)+' (a Caja de Mora)</span>':''} · entregó ${fmtPeso(p.entrego||0)}${motivo.length?' · '+motivo.join(' · '):''}</span>
+          <span>${p.soloAdelanto?'<span style="color:var(--blue)">⏭ '+_txtAdelanto(p.cuotasAdel)+', aparte de la cuota</span>':'Cuota '+fmtPeso(p.cuotaLista||0)}${(p.adelanto||0)>0&&!p.soloAdelanto?' <span style="color:var(--blue)">+ adelanto '+fmtPeso(p.adelanto)+'</span>':''}${(p.moraInteres||0)>0?' <span style="color:var(--red)">+ mora '+fmtPeso(p.moraInteres)+' (a Caja de Mora)</span>':''} · entregó ${fmtPeso(p.entrego||0)}${motivo.length?' · '+motivo.join(' · '):''}</span>
           ${difLabel?`<span style="font-weight:800;color:${dif>0?'var(--green)':'var(--red)'}">${marcar?'⚠️ ':''}${difLabel}</span>`:'<span style="color:var(--green)">✓ justo</span>'}
         </div>
       </div>`;
@@ -8944,7 +9000,7 @@ function renderBalances(seccion){
     const totalAgrUEntreg=agrUSD.reduce((s,p)=>s+(p.entregoUSD!==undefined?p.entregoUSD:(p.monto||0)),0);
     const totalAgrUSaf=agrUSD.reduce((s,p)=>s+Math.max(0,p.difUSD||0),0);
     const totalAgrUSec=agrUSD.reduce((s,p)=>s+Math.max(0,-(p.difUSD||0)),0);
-    const agrAdelantos=loadAdelantos().filter(a=>{const c=data.find(x=>x.id===a.id);return c&&c.agrimensor;});
+    const agrAdelantos=adelantos.filter(a=>{const c=data.find(x=>x.id===a.id);return c&&c.agrimensor;});
     const agrPend=agrAdelantos.filter(a=>a.estado==='pendiente');
     const agrApro=agrAdelantos.filter(a=>a.estado==='aprobado');
 
@@ -9076,7 +9132,7 @@ function renderBalances(seccion){
         <div style="padding:1rem">
           ${agrPend.length?`<div style="font-size:12px;font-weight:700;color:var(--amber);margin-bottom:8px">⏳ Pendientes</div>
           ${agrPend.map(a=>{
-            const gi=loadAdelantos().indexOf(a);
+            const gi=adelantos.indexOf(a);   // v1.0732: antes daba siempre -1 y los botones no hacían nada
             return `<div style="background:var(--card);border:1px solid var(--border2);border-radius:var(--r);padding:12px;margin-bottom:8px">
               <div style="display:flex;justify-content:space-between;margin-bottom:8px">
                 <div>
@@ -9241,7 +9297,7 @@ function renderBalances(seccion){
             <div style="display:flex;justify-content:space-between;align-items:start;margin-bottom:8px">
               <div>
                 <div style="font-weight:700;font-size:14px">${formatLoteTag(a.mz,a.lote)} — ${a.titular}${(()=>{const dc=data.find(x=>x.id===a.id);return dc&&dc.agrimensor?'<span style="font-size:11px;background:var(--card);color:var(--acc2);border:1px solid #fed7aa;padding:2px 6px;border-radius:4px;font-weight:700;margin-left:6px">⚖️ Agrimensor</span>':'';})()} </div>
-                <div style="font-size:12px;color:var(--text2)">${a.fecha} · ${a.cuotas.length} cuota${a.cuotas.length>1?'s':''}</div>
+                <div style="font-size:12px;color:var(--text2)">${a.fecha} · ${a.cuotas.length} cuota${a.cuotas.length>1?'s':''}${_txtSoloAdelanto(a)}</div>
                 <div style="font-size:12px;color:#5eb0ef;margin-top:2px">Cuotas: ${a.cuotas.map(q=>q.num).sort((x,y)=>y-x).join(', ')}</div>
                 <div style="font-size:12px;color:var(--text2);margin-top:2px">${_cuotaPuraAd(a)}</div>
               </div>
@@ -9261,7 +9317,7 @@ function renderBalances(seccion){
             <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 1rem;border-bottom:1px solid var(--border);font-size:13px">
               <div>
                 <div style="font-weight:600">${formatLoteTag(a.mz,a.lote)} — ${a.titular}${(()=>{const dc=data.find(x=>x.id===a.id);return dc&&dc.agrimensor?'<span style="font-size:11px;background:var(--card);color:var(--acc2);border:1px solid #fed7aa;padding:2px 6px;border-radius:4px;font-weight:700;margin-left:6px">⚖️ Agrimensor</span>':'';})()}</div>
-                <div style="font-size:12px;color:var(--text2)"><b style="color:var(--green)">${a.cuotas.length} cuota${a.cuotas.length!==1?'s':''}</b> · Cuotas: ${a.cuotas.map(q=>q.num||q.numeroCuota||q.nro||'').filter(Boolean).sort((x,y)=>y-x).join(', ')} · ${fmtFechaAdel(a.fechaAprobacion||a.fecha)}</div>
+                <div style="font-size:12px;color:var(--text2)"><b style="color:var(--green)">${a.cuotas.length} cuota${a.cuotas.length!==1?'s':''}</b> · Cuotas: ${a.cuotas.map(q=>q.num||q.numeroCuota||q.nro||'').filter(Boolean).sort((x,y)=>y-x).join(', ')} · ${fmtFechaAdel(a.fechaAprobacion||a.fecha)}${_txtSoloAdelanto(a)}</div>
                 <div style="font-size:12px;color:var(--text2);margin-top:2px">${_cuotaPuraAd(a)}</div>
               </div>
               <div style="display:flex;align-items:center;gap:10px">
@@ -9301,11 +9357,15 @@ function rellenarTransferencia(ts){
     if(!t2) return;
     t2.rellenado=(t2.rellenado||0)+m;
     // Completar la Caja Física: sumar el efectivo del relleno al registro de ese cobro
-    const idx=(bal2.cajaFisica||[]).map(p=>p.id).lastIndexOf(t2.id);
+    // v1.0732: la fila de ESE cobro (misma hora); si no está, el último cobro del mes de ese lote.
+    let idx=(bal2.cajaFisica||[]).findIndex(p=>p.id===t2.id&&(p.ts===t2.ts||p.tsTransf===t2.ts));
+    if(idx<0&&!t2.soloAdelanto) idx=_idxUltimoCobro(bal2.cajaFisica,t2.id);
     if(idx>=0){
       const ent=bal2.cajaFisica[idx];
       ent.efectivo=(ent.efectivo||0)+m;
       ent.rellenadoMonto=(ent.rellenadoMonto||0)+m;
+    } else if(t2.soloAdelanto){   // v1.0732: su fila ya se limpió. Entra como adelanto (no es una cuota) con lo que falta reponer.
+      (bal2.cajaFisica=bal2.cajaFisica||[]).push({id:t2.id,mz:t2.mz,lote:t2.lote,titular:t2.titular,moneda:t2.moneda||'ARS',cuotaLista:0,adelanto:t2.cuotaParte,transferido:t2.cuotaParte,entrego:0,vuelto:0,efectivo:m-t2.cuotaParte,rellenadoMonto:m,dif:0,ts:new Date().toISOString(),fecha:new Date().toLocaleDateString('es-AR'),soloAdelanto:true,tsTransf:t2.ts});
     } else {
       (bal2.cajaFisica=bal2.cajaFisica||[]).push({id:t2.id,mz:t2.mz,lote:t2.lote,titular:t2.titular,moneda:t2.moneda||'ARS',cuotaLista:t2.cuotaParte,transferido:t2.cuotaParte,entrego:0,vuelto:0,efectivo:m,rellenadoMonto:m,dif:0,ts:new Date().toISOString(),fecha:new Date().toLocaleDateString('es-AR')});
     }
@@ -10541,11 +10601,11 @@ function renderStats(){
   // y descontarlos del efectivo. Las transferencias PARCIALES se ignoran: cuentan como pago normal.
   // La info de total/parcial está en cajaFisica (transfTotal/transferido/efectivo), no en los pagos del cierre.
   const _cf=bal.cajaFisica||[];
-  const _cfById={}; _cf.forEach(p=>{ if(p&&p.id!=null) _cfById[p.id]=p; }); // último registro gana
+  const _cfById={}; _cf.forEach(p=>{ if(p&&p.id!=null&&!p.soloAdelanto) _cfById[p.id]=p; }); // último registro gana (v1.0732: sin los adelantos cobrados aparte)
   const _transfIds=new Set();
   // Transferencias vivas (aún sin cerrar): solo las TOTALES
   (bal.transferencias||[]).forEach(t=>{
-    if(!t||t.id==null||t.moneda==='USD') return;
+    if(!t||t.id==null||t.moneda==='USD'||t.soloAdelanto) return;
     if(t.parcial!==true) _transfIds.add(t.id);
   });
   // Transferencias ya cerradas: mirar cajaFisica para saber si fue total
@@ -11907,7 +11967,7 @@ function renderAdminDet(id){
   };
   window['_obsAdminState_'+id]=false;
   window['_toggleObsAdmin']=function(tid){window['_obsAdminState_'+tid]=!window['_obsAdminState_'+tid];document.getElementById('obs-admin-list-'+tid).innerHTML=renderObsHtml(window['_obsAdminState_'+tid]);};
-  if(c.pago){_adelantoCuotas=[];setTimeout(()=>renderAdelantoSelector(id),10);}
+  if(c.pago) _adelantoCuotas=[];
 
   const waBtn=c.tel?`<a href="https://wa.me/54${c.tel.replace(/\D/g,'')}" target="_blank" style="display:flex;align-items:center;justify-content:center;gap:5px;background:#25d366;color:#fff;padding:8px 16px;border-radius:var(--r);font-size:13px;font-weight:600;text-decoration:none;width:100%;box-sizing:border-box"><svg width="15" height="15" viewBox="0 0 24 24" fill="white"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347z"/><path d="M12 0C5.373 0 0 5.373 0 12c0 2.122.554 4.118 1.524 5.855L0 24l6.29-1.508A11.955 11.955 0 0012 24c6.627 0 12-5.373 12-12S18.627 0 12 0zm0 21.818a9.818 9.818 0 01-5.002-1.366l-.359-.214-3.733.894.944-3.632-.235-.374A9.818 9.818 0 1112 21.818z"/></svg> WhatsApp</a>`:'';
 
@@ -11963,7 +12023,7 @@ function renderAdminDet(id){
   // ── Botón cuota mes en curso ──
   let pagoBtn='';
   if(c.pago){
-    pagoBtn=`<button class="btn btn-sm" data-mid="${id}" onclick="desmarcarPagoAdmin(this.dataset.mid)" style="color:var(--red);border-color:var(--red-border);width:100%;margin-top:.75rem">↩ Desmarcar pago</button>`;
+    pagoBtn=soloAdelantoHtml(c,'admin')+`<button class="btn btn-sm" data-mid="${id}" onclick="desmarcarPagoAdmin(this.dataset.mid)" style="color:var(--red);border-color:var(--red-border);width:100%;margin-top:.75rem">↩ Desmarcar pago</button>`;   // v1.0732
   } else if(tieneMora){
     pagoBtn=`<div style="margin-top:.75rem;background:var(--surface);border:2px dashed #cbd5e1;border-radius:var(--r);padding:14px;text-align:center;color:#94a3b8">
       <div style="font-size:13px;font-weight:700">Cuota ${mesEnCurso} — ${cur}${fmtPeso(montoCobrable(c).total)}</div>
@@ -12011,6 +12071,7 @@ function renderAdminDet(id){
 `;
   }
 
+  if(!c.pago) pagoBtn=_adelantosSinAprobarHtml(c,'admin')+pagoBtn;   // v1.0732
   const montoClass='det-monto'; // Admin siempre ve el monto
 
   document.getElementById('admin-det-content').innerHTML=`
@@ -16417,15 +16478,16 @@ function desmarcarPagoAdmin(id){
       ci.total=(ci.pagos||[]).reduce((s,p)=>s+(p.monto||0),0);
     });
 
-    // Eliminar adelantos pendientes del cliente
+    // Eliminar adelantos pendientes del cliente (v1.0732: los cobrados aparte no son de este pago, quedan)
     const adelantos=loadAdelantos();
-    const adelantosRemovidos=adelantos.filter(a=>a.id===id&&a.estado==='pendiente').length;
-    saveAdelantos(adelantos.filter(a=>!(a.id===id&&a.estado==='pendiente')));
+    const _deEstePago=a=>a.id===id&&a.estado==='pendiente'&&!a.soloAdelanto;
+    const adelantosRemovidos=adelantos.filter(_deEstePago).length;
+    saveAdelantos(adelantos.filter(a=>!_deEstePago(a)));
 
     // Revertir el último registro de transferencia y de caja física de este cobro
-    const _idxT=(bal.transferencias||[]).map(p=>p.id).lastIndexOf(id);
+    const _idxT=_idxUltimoCobro(bal.transferencias,id);
     if(_idxT>=0) bal.transferencias.splice(_idxT,1);
-    const _idxF=(bal.cajaFisica||[]).map(p=>p.id).lastIndexOf(id);
+    const _idxF=_idxUltimoCobro(bal.cajaFisica,id);
     if(_idxF>=0){
       const _ent=bal.cajaFisica[_idxF];
       // Revertir el SAF/SEC que se había cargado al saldo
@@ -17948,19 +18010,139 @@ function guardarTel(id){ confirmarTel(id); }
 // ADELANTOS SYSTEM
 // ============================================================
 
-function registrarAdelanto(id, cuotas){
+// ══════ v1.0732: COBRAR SOLO ADELANTOS (pedido de Marcos, 28/12/2026) ══════
+// "Vino un cliente que ya pagó en diciembre pero vino a adelantar cuotas con el precio actual porque en unos días le
+// incrementa: necesito hacer un cobro de adelantos únicamente". Antes los adelantos solo se podían cobrar junto con la
+// cuota del mes. Ahora, con el mes ya pagado, la ficha tiene "⏭ Cobrar adelanto de cuotas" (admin y colaborador): el
+// mismo selector y el mismo formulario, al precio de hoy (la cuota pura). Reglas:
+//  - Solo lotes activos, con el mes pagado, sin cuotas atrasadas y con cuotas por delante (no préstamos).
+//  - Es un cobro APARTE: el adelanto, su fila de la Caja Física (cuotaLista 0) y su transferencia llevan soloAdelanto:true
+//    y la misma hora (ts). No pasa por la Caja del día (no es una cuota) y no cambia el pago del mes.
+//  - Se aprueba o rechaza como siempre en Balances → Adelantos. Si se rechaza, sale todo lo de ese cobro. "Desmarcar
+//    pago" revierte solo la cuota del mes y sus adelantos: nunca el adelanto cobrado aparte.
+//  - Un adelanto sin aprobar ya ocupa sus cuotas: no se ofrecen dos veces.
+// Las cuotas que quedan para adelantar: desde la última que no está adelantada (tope) hasta la que sigue a la actual.
+// 6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse
+function _cuotasParaAdelantar(c){
+  const pend=loadAdelantos().filter(a=>a.id===c.id&&a.estado==='pendiente').reduce((s,a)=>s+(a.cuotas||[]).length,0);
+  const tope=(Number(c.ct)||0)-pend;
+  return {tope, disponibles:Math.max(0,tope-(Number(c.ca)||0))};
+}
+_cuotasParaAdelantar.__a="6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse";
+function _cuantasCuotas(n){ return n+' cuota'+(n===1?'':'s'); }
+// Los números de las cuotas de un adelanto (lista de números o de {num}), para leer: "48", "48 y 47", "48 a 40".
+function _numsAdelanto(cuotas){
+  const n=(cuotas||[]).map(q=>Number(q&&q.num!==undefined?q.num:q)||0).filter(Boolean).sort((a,b)=>b-a);
+  if(n.length<3) return n.join(' y ');
+  return n[0]-n[n.length-1]===n.length-1?n[0]+' a '+n[n.length-1]:n.join(', ');
+}
+// "Adelanto de 2 cuotas (48 y 47)": como se lee en la ficha, las cajas y la hoja de la Etapa 4.
+function _txtAdelanto(cuotas){ const l=cuotas||[], n=_numsAdelanto(l); return 'Adelanto'+(l.length?' de '+_cuantasCuotas(l.length):'')+(n?' ('+n+')':''); }
+// Por qué NO se pueden cobrar solo adelantos ('' = se puede). cuotas = las elegidas (se vuelve a mirar al confirmar).
+// 6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse
+function _porQueNoAdelanta(c, cuotas){
+  if(!c||c.est!=='activo'||c.autopago) return 'Este lote no tiene cuotas para adelantar.';
+  if(!c.pago) return 'La cuota de este mes no está pagada: cobrala junto con los adelantos.';
+  if(loadCuotasMora().some(m=>m.clienteId===c.id&&!m.pagada)) return 'Para adelantar cuotas, primero tiene que pagar las atrasadas.';
+  const {tope,disponibles}=_cuotasParaAdelantar(c);
+  if(!disponibles) return 'No le quedan cuotas para adelantar.';
+  if(cuotas&&(!cuotas.length||cuotas.length>disponibles||Math.max(...cuotas.map(q=>Number(q.num)))!==tope||cuotas.some(q=>Number(q.monto)!==Number(c.monto))))
+    return 'Cambió algo de este lote (se cobró o aprobó otro adelanto, o cambió la cuota). Elegí de nuevo las cuotas a adelantar.';
+  return '';
+}
+_porQueNoAdelanta.__a="6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse";
+// Los adelantos sin aprobar de un cliente, para su ficha. Si ya se cobró por adelantado la cuota de este mes (se cerró
+// el mes sin aprobarlo), lo dice: no hay que cobrarla otra vez.
+// 6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse
+function _adelantosSinAprobarHtml(c, ctx){
+  if(!c||c.est!=='activo'||c.autopago) return '';
+  const cur=c.moneda==='USD'?'USD ':'';
+  return loadAdelantos().filter(a=>a.id===c.id&&a.estado==='pendiente').map(a=>
+    '<div style="margin-top:.75rem;padding:8px 10px;border:1px solid var(--amber-border);background:var(--amber-bg);color:var(--amber);border-radius:var(--r);font-size:12.5px;line-height:1.45">'
+    +'⏳ <b>'+_txtAdelanto(a.cuotas)+'</b> · '+cur+fmtPeso(a.total||0)+' · cobrado el '+(a.fecha||'')
+    +(!c.pago&&(a.cuotas||[]).some(q=>Number(q.num)===Number(c.ca))?'<br><b>⚠️ Ya incluye la cuota de este mes: no la cobres otra vez.</b>':'')
+    +'<br>'+(ctx==='colab'?'Falta que lo apruebe el administrador':'Falta aprobarlo en Balances → Adelantos')+'</div>').join('');
+}
+// Lo que va en la ficha con el mes pagado: los adelantos sin aprobar y el botón para cobrar (ctx: 'admin' | 'colab').
+// 6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse
+function soloAdelantoHtml(c, ctx){
+  if(!c||!c.pago||c.est!=='activo'||c.autopago) return '';
+  const pend=_adelantosSinAprobarHtml(c,ctx);
+  if(!_cuotasParaAdelantar(c).disponibles) return pend;
+  const no=_porQueNoAdelanta(c);
+  if(no) return pend+'<div style="margin-top:.75rem;font-size:12px;color:var(--text2);text-align:center">⏭ '+no+'</div>';
+  return pend+'<button onclick="soloAdelantoAbrir(this,\''+c.id+'\',\''+ctx+'\')" style="width:100%;margin-top:.75rem;padding:9px;font-size:13px;background:none;border:1.5px solid #7dd3fc;color:#5eb0ef;border-radius:var(--r);cursor:pointer;font-weight:700">⏭ Cobrar adelanto de cuotas</button>'
+    +'<div id="adelanto-selector-'+c.id+'" style="display:none"></div>';
+}
+soloAdelantoHtml.__a="6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse";
+// Abre o cierra el selector de cuotas de la ficha (el que está debajo de ese botón).
+function soloAdelantoAbrir(btn, id, ctx){
+  const el=btn.nextElementSibling; if(!el) return;
+  // Si quedó otra ficha del mismo lote sin mostrar (admin / colaborador), su selector no tiene que confundir.
+  document.querySelectorAll('[id="adelanto-selector-'+id+'"]').forEach(o=>{ if(o!==el) o.remove(); });
+  window._soloAdelCtx=ctx;
+  _adelantoCuotas=[]; _adelantoVerMas=5;
+  const abrir=el.style.display==='none';
+  el.style.display=abrir?'block':'none';
+  if(abrir) renderAdelantoSelector(id);
+}
+function cobrarSoloAdelanto(id){
+  if(_bloqueaCobroSinRespaldo()) return;
+  const no=_porQueNoAdelanta(loadData().find(x=>x.id===id), _adelantoCuotas);
+  if(no){ alert(no); return; }
+  abrirFormCobro(id,{ctx:window._soloAdelCtx||'admin',soloAdelanto:true,adelantos:[..._adelantoCuotas]});
+}
+// Lo que se muestra en Balances → Adelantos de un adelanto cobrado aparte.
+function _txtSoloAdelanto(a){
+  if(!a||!a.soloAdelanto) return '';
+  return ' · cobrado aparte de la cuota'+(a.medio==='transferencia'?' (🏦 transferencia)':a.medio==='mixto'?' (parte por transferencia)':'');
+}
+// La posición del último cobro del mes de un cliente en una caja, sin contar los adelantos cobrados aparte (-1 = no hay).
+// 6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse
+function _idxUltimoCobro(lista, id){
+  for(let i=(lista||[]).length-1;i>=0;i--){ const p=lista[i]; if(p&&p.id===id&&!p.soloAdelanto) return i; }
+  return -1;
+}
+// Se rechazó un adelanto cobrado aparte: sale todo lo de ese cobro (Caja Física, transferencia, saldo e historial de
+// adelantos del cliente). El pago del mes y sus otros adelantos quedan como están.
+// 6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse
+function _sacarSoloAdelanto(a){
+  const esEse=p=>!!p&&p.soloAdelanto===true&&p.id===a.id&&(p.ts===a.ts||p.tsTransf===a.ts);
+  const bal=loadBalances(), tr=(bal.transferencias||[]).find(esEse);
+  if(tr||(bal.cajaFisica||[]).some(esEse)){
+    bal.cajaFisica=(bal.cajaFisica||[]).filter(p=>!esEse(p));
+    bal.transferencias=(bal.transferencias||[]).filter(p=>!esEse(p));
+    saveBalances(_vacioPermitido(bal));   // saca ESE cobro (puede dejar la caja en 0)
+  }
+  const dif=Number(a.dif)||0;   // lo que había quedado a favor o en contra
+  if(dif){
+    const data=loadData(), c=data.find(x=>x.id===a.id);
+    if(c){ c.saldo=(Number(c.saldo)||0)-dif; saveData(data); }
+  }
+  try{
+    const ah=JSON.parse(_lsGet(dKey('adelantosHist'))||'[]'), quedan=ah.filter(h=>!(h&&h.id===a.id&&h.ts===a.ts));
+    if(quedan.length!==ah.length){ _lsSet(dKey('adelantosHist'),JSON.stringify(quedan)); window._fbSet('adelantosHist',quedan).catch(e=>{}); }
+  }catch(e){ console.warn('adelantosHist error:',e); }
+  addHist('adelanto', `Adelanto RECHAZADO — ${a.mz} Lote ${a.lote} — ${a.titular} (cobrado aparte: salió de la Caja Física${tr?' y de las transferencias':''}${dif?'; el saldo volvió a como estaba':''})`, a.id);
+  if(tr&&Number(tr.rellenado)>0) setTimeout(()=>alert('⚠️ Ojo: la transferencia de este adelanto ya se había rellenado con '+fmtPeso(tr.rellenado)+' de Ingresos.\n\nRevisá 💼 Gastos e Ingresos Extras.'),0);
+}
+_sacarSoloAdelanto.__a="6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse";
+
+// solo (v1.0732) = {ts, fecha, dif, medio}: el adelanto se cobró aparte, sin la cuota del mes.
+function registrarAdelanto(id, cuotas, solo){
   // cuotas = array of {num, monto} e.g. [{num:48,monto:427582},{num:47,monto:427582}]
   const adelantos = loadAdelantos();
   const data = loadData();
   const c = data.find(x=>x.id===id);
   if(!c) return;
-  const ts = new Date().toISOString();
+  const ts = solo ? solo.ts : new Date().toISOString();
   adelantos.push({
     id, mz:c.mz, lote:c.lote, titular:c.titular,
     cuotas, // [{num, monto}]
     total: cuotas.reduce((s,q)=>s+q.monto, 0),
     ts, fecha: new Date().toLocaleDateString('es-AR'),
-    estado: 'pendiente' // pendiente | aprobado | rechazado
+    estado: 'pendiente', // pendiente | aprobado | rechazado
+    ...(solo?{soloAdelanto:true, medio:solo.medio, dif:solo.dif}:{})
   });
   saveAdelantos(adelantos);
   // v1.0638: registro PERMANENTE de adelantos por cliente (no se borra en el cierre)
@@ -17972,7 +18154,7 @@ function registrarAdelanto(id, cuotas){
     _lsSet(dKey('adelantosHist'), JSON.stringify(ah));
     window._fbSet('adelantosHist', ah).catch(e=>{});
   }catch(e){ console.warn('adelantosHist error:',e); }
-  addHist('adelanto', `Adelanto pendiente — ${c.mz} Lote ${c.lote} — ${c.titular} — ${cuotas.length} cuota${cuotas.length>1?'s':''} — ${fmtPeso(cuotas.reduce((s,q)=>s+q.monto,0))}`, id);
+  addHist('adelanto', `Adelanto pendiente${solo?' (cobrado aparte de la cuota)':''} — ${c.mz} Lote ${c.lote} — ${c.titular} — ${cuotas.length} cuota${cuotas.length>1?'s':''} — ${fmtPeso(cuotas.reduce((s,q)=>s+q.monto,0))}`, id);
 }
 
 // v1.0643: Borrar SOLO el registro visual del adelanto (no toca cuotas ni aprobación)
@@ -18040,7 +18222,9 @@ function aprobarAdelanto(idx){
       // v1.0670: si al descontar las cuotas adelantadas el lote quedó completo, finalizarlo.
       // Antes solo se detectaba al cobrar, así que un lote que terminaba por un adelanto
       // quedaba activo en 19/19 y no pasaba a Lotes Finalizados.
-      if(c.ca>=c.ct && c.est==='activo'){
+      // v1.0732: con el mes SIN pagar (se aprobó después del cierre) todavía debe la cuota c.ca: termina solo si esa también
+      // está adelantada. Antes, si le quedaba una sola por pagar, el lote terminaba sin haberla pagado.
+      if((c.pago?c.ca>=c.ct:c.ca>c.ct) && c.est==='activo'){
         _finalizarLote(c); finalizo=true;   // v1.0691: guarda cómo estaba
       }
       saveData(data);
@@ -18066,12 +18250,15 @@ function aprobarAdelanto(idx){
 }
 
 function rechazarAdelanto(idx){
+  { const a=loadAdelantos()[idx];   // v1.0732: cobrado aparte = se devuelve la plata
+    if(a&&a.soloAdelanto&&a.estado==='pendiente'&&!confirm('✗ RECHAZAR ADELANTO — '+formatLoteTag(a.mz,a.lote)+' — '+a.titular+'\n\n'+_txtAdelanto(a.cuotas)+', cobrado aparte el '+a.fecha+'.\n\nSale de la Caja Física y hay que devolverle al cliente lo que pagó. La cuota del mes no se toca.\n\n¿Confirmás?')) return; }
   confirmarConClave(()=>{
     const adelantos = loadAdelantos();
     const a = adelantos[idx];
     if(!a || a.estado!=='pendiente') return;
     a.estado = 'rechazado';
     saveAdelantos(adelantos);
+    if(a.soloAdelanto){ _sacarSoloAdelanto(a); renderBalances(); return; }   // v1.0732: cobrado aparte, sale entero
     // v1.0644: sacar el adelanto de las cajas (día y física) SIN tocar la cuota del mes.
     // El adelanto se cobró junto con la cuota, en el mismo registro: solo se pone adelanto=0.
     try{
@@ -18083,7 +18270,7 @@ function rechazarAdelanto(idx){
       });
       // Caja física
       (bal.cajaFisica||[]).forEach(p=>{
-        if(p.id===a.id && (p.adelanto||0)>0){ p.adelanto=0; limpiados++; }
+        if(p.id===a.id && !p.soloAdelanto && (p.adelanto||0)>0){ p.adelanto=0; limpiados++; }
       });
       if(limpiados) saveBalances(bal);
     }catch(e){ console.warn('rechazarAdelanto limpieza cajas:',e); }
@@ -18108,7 +18295,7 @@ function toggleAdelantoCuota(id, num, monto){
     const c = data.find(x=>x.id===id);
     if(!c) return;
     const minSelected = _adelantoCuotas.length > 0 ? Math.min(..._adelantoCuotas.map(q=>q.num)) : null;
-    const expectedNext = minSelected !== null ? minSelected - 1 : c.ct;
+    const expectedNext = minSelected !== null ? minSelected - 1 : _cuotasParaAdelantar(c).tope;
     if(num === expectedNext){
       _adelantoCuotas.push({num, monto});
     }
@@ -18124,11 +18311,11 @@ function adelantoTodoResto(id){
   const c = data.find(x=>x.id===id);
   if(!c) return;
   const montoMes = c.monto;
-  const disponibles = c.ct - c.ca; // todas las cuotas que restan
+  const {tope, disponibles} = _cuotasParaAdelantar(c); // todas las cuotas que restan (v1.0732: sin las ya adelantadas por aprobar)
   if(disponibles<=0){ alert('Este lote no tiene cuotas restantes para adelantar.'); return; }
   _adelantoCuotas = [];
   for(let i = 0; i < disponibles; i++){
-    _adelantoCuotas.push({num: c.ct - i, monto: montoMes});
+    _adelantoCuotas.push({num: tope - i, monto: montoMes});
   }
   renderAdelantoSelector(id);
 }
@@ -18141,11 +18328,11 @@ function adelantoIngresarCantidad(id){
   const c = data.find(x=>x.id===id);
   if(!c) return;
   const montoMes = c.monto;
-  const disponibles = c.ct - c.ca; // cuotas disponibles para adelantar
+  const {tope, disponibles} = _cuotasParaAdelantar(c); // cuotas disponibles para adelantar
   const real = Math.min(cant, disponibles);
   _adelantoCuotas = [];
   for(let i = 0; i < real; i++){
-    _adelantoCuotas.push({num: c.ct - i, monto: montoMes});
+    _adelantoCuotas.push({num: tope - i, monto: montoMes});
   }
   renderAdelantoSelector(id);
 }
@@ -18162,17 +18349,21 @@ function renderAdelantoSelector(id){
   const totalFinal = montoMes + totalAdelantos;
   const selectedNums = _adelantoCuotas.map(q=>q.num);
   const minSelected = selectedNums.length > 0 ? Math.min(...selectedNums) : null;
-  const nextEnabled = minSelected !== null ? minSelected - 1 : c.ct;
+  const {tope} = _cuotasParaAdelantar(c);   // v1.0732: las que ya están adelantadas (sin aprobar) no se ofrecen de nuevo
+  const nextEnabled = minSelected !== null ? minSelected - 1 : tope;
 
   const allCuotas = [];
-  for(let i = c.ct; i > c.ca; i--) allCuotas.push(i);
+  for(let i = tope; i > c.ca; i--) allCuotas.push(i);
   const totalDisp = allCuotas.length;
   const visible = allCuotas.slice(0, _adelantoVerMas);
   const hayMas = totalDisp > _adelantoVerMas;
 
   // Update top summary with adelantos in real time
-  try{ actualizarResumenAdminConAdelantos(id); }catch(e){}
-  try{ actualizarResumenColabConAdelantos(id); }catch(e){}
+  // (v1.0732: con el mes pagado no: arriba se ve la cuota ya pagada y el total del adelanto va en su botón)
+  if(!c.pago){
+    try{ actualizarResumenAdminConAdelantos(id); }catch(e){}
+    try{ actualizarResumenColabConAdelantos(id); }catch(e){}
+  }
 
   el.innerHTML = `
     <div style="background:var(--blue-bg);border:1px solid #bae6fd;border-radius:var(--r);padding:.5rem;margin-top:5px">
@@ -18202,6 +18393,9 @@ function renderAdelantoSelector(id){
         ${hayMas?`<button onclick="_adelantoVerMas+=5;renderAdelantoSelector('${id}')"
           style="padding:3px 8px;border-radius:var(--r);font-size:11px;border:1.5px dashed #7dd3fc;background:var(--blue-bg);color:#5eb0ef;cursor:pointer">+5</button>`:''}
       </div>
+      ${c.pago?(_adelantoCuotas.length?`<button onclick="cobrarSoloAdelanto('${id}')"
+          style="width:100%;margin-top:8px;padding:10px;background:#16a34a;color:#fff;border:none;border-radius:var(--r);font-size:14px;font-weight:800;cursor:pointer">💵 Cobrar ${_cuantasCuotas(_adelantoCuotas.length)}: ${c.moneda==='USD'?'USD ':''}${fmtPeso(totalAdelantos)}</button>`
+        :`<div style="margin-top:8px;font-size:12px;color:var(--text2)">Cada cuota al precio de hoy: <b>${c.moneda==='USD'?'USD ':''}${fmtPeso(montoMes)}</b></div>`):''}
     </div>
   `;
 }
@@ -18477,7 +18671,7 @@ function renderDetColab(id){
     return items+btn;
   };
   window['_obsState_'+id]=false;
-  if(c.pago){ _adelantoCuotas=[]; setTimeout(()=>renderAdelantoSelector(id),10); }
+  if(c.pago) _adelantoCuotas=[];
   window['_toggleObsColab']=function(tid){window['_obsState_'+tid]=!window['_obsState_'+tid];document.getElementById('obs-list-'+tid).innerHTML=renderObsHtml(window['_obsState_'+tid]);};
   const obsHtml=renderObsHtml(false);
 
@@ -18545,7 +18739,7 @@ function renderDetColab(id){
   // ── Botón cuota mes en curso ──
   let pagoBtn='';
   if(c.pago){
-    pagoBtn=`<button class="btn btn-sm" onclick="desmarcarPago('${id}')" style="color:var(--text2);width:100%;margin-top:.75rem">Desmarcar pago</button>`;
+    pagoBtn=soloAdelantoHtml(c,'colab')+`<button class="btn btn-sm" onclick="desmarcarPago('${id}')" style="color:var(--text2);width:100%;margin-top:.75rem">Desmarcar pago</button>`;   // v1.0732
   } else if(tieneMora){
     // Cuota del mes en curso DESHABILITADA mientras haya mora pendiente
     pagoBtn=`<div style="margin-top:.75rem;background:var(--surface);border:2px dashed #cbd5e1;border-radius:var(--r);padding:14px;text-align:center;color:#94a3b8">
@@ -18585,6 +18779,7 @@ function renderDetColab(id){
     </div>`;
   }
 
+  if(!c.pago) pagoBtn=_adelantosSinAprobarHtml(c,'colab')+pagoBtn;   // v1.0732
   const montoClass='det-monto'; // nunca blur
 
   document.getElementById('colab-det-content').innerHTML=`
@@ -18946,6 +19141,7 @@ function esNoCobrable(id){
 // 6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse
 function _finalizarLote(c, ts){
   c.finPrevio={monto:c.monto, saldo:Number(c.saldo)||0, saldoDif:Number(c.saldoDifUltimoCobro)||0, ts:ts||new Date().toISOString()};
+  if(c.ca>c.ct){ c.finPrevio.ca=c.ca; c.ca=c.ct; }   // v1.0732: también tenía adelantada la de este mes (45/45, no 46/45)
   c.est='finalizado'; c.monto=0;
   c.saldo=Math.min(0, Number(c.saldo)||0);   // v1.0696: lo que DEBE no se borra (queda en el saldo); a favor se pone en 0 como antes
 }
@@ -18955,6 +19151,7 @@ function _deshacerFinalizacion(c, motivo){
   if(!c || c.est!=='finalizado' || c.autopago || !c.finPrevio) return false;
   const p=c.finPrevio;
   c.est='activo'; c.monto=Number(p.monto)||0; c.saldo=Number(p.saldo)||0; c.saldoDifUltimoCobro=Number(p.saldoDif)||0;
+  if(p.ca) c.ca=p.ca;   // v1.0732
   c.finPrevio=null;
   try{
     const certs=loadLotesCerts();
@@ -19089,7 +19286,7 @@ function desmarcarPago(id){
   }
   // v1.0688: la refinanciación de este cobro sale de Ingresos Extras y vuelve a quedar pendiente
   try{
-    const _cf=(loadBalances().cajaFisica||[]).filter(p=>p.id===id).pop();
+    const _cf=(loadBalances().cajaFisica||[]).filter(p=>p.id===id&&!p.soloAdelanto).pop();
     _revertirRefiCobro(c, _cf&&_cf.ts);
   }catch(e){ console.warn('refi revertir',e); }
   // v1.0691: si este pago había TERMINADO el lote (última cuota), vuelve a activo como estaba
@@ -19107,13 +19304,13 @@ function desmarcarPago(id){
     ci.total=(ci.pagos||[]).reduce((s,p)=>s+(p.monto||0),0);
   });
   // Revertir el último registro de transferencia y de caja física de este cobro
-  const _idxT=(bal.transferencias||[]).map(p=>p.id).lastIndexOf(id);
+  const _idxT=_idxUltimoCobro(bal.transferencias,id);
   if(_idxT>=0) bal.transferencias.splice(_idxT,1);
-  const _idxF=(bal.cajaFisica||[]).map(p=>p.id).lastIndexOf(id);
+  const _idxF=_idxUltimoCobro(bal.cajaFisica,id);
   if(_idxF>=0) bal.cajaFisica.splice(_idxF,1);
   saveBalances(_vacioPermitido(bal));   // v1.0716: saca ese cobro (puede dejar la caja en 0)
-  // Eliminar adelantos pendientes del cliente
-  saveAdelantos(loadAdelantos().filter(a=>!(a.id===id&&a.estado==='pendiente')));
+  // Eliminar adelantos pendientes del cliente (v1.0732: los cobrados aparte no son de este pago, quedan)
+  saveAdelantos(loadAdelantos().filter(a=>!(a.id===id&&a.estado==='pendiente'&&!a.soloAdelanto)));
   if(document.getElementById('colab-detalle')&&document.getElementById('colab-detalle').style.display!=='none'){
     renderDetColab(id);
   }
