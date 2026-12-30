@@ -1014,6 +1014,14 @@ const APP_VERSION='v1.0733';
 const _UPD_GRACIA_MIN=5;           // minutos de aviso antes de bloquear la pantalla
 let _updNuevaVersion=null;
 let _updDesde=null;                // cuándo apareció el aviso
+// v1.0733: solo cuenta una versión MÁS NUEVA que esta, no una distinta. Si la nube queda atrasada (salió la página y todavía
+// no se le avisó a la app), nadie se recarga en bucle en la contraseña. Para volver atrás: publicar con un número más alto.
+// 6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse
+function _updEsMasNueva(v){
+  const partes=t=>(String(t||'').match(/\d+/g)||[]).map(Number), a=partes(v), b=partes(APP_VERSION);
+  for(let i=0;i<Math.max(a.length,b.length);i++){ if((a[i]||0)!==(b[i]||0)) return (a[i]||0)>(b[i]||0); }
+  return false;
+}
 // 6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse
 function _updAplicarYa(){
   // v1.0714: actualizarse no saca de la sesión, salvo que esté inactiva hace rato (igual que el cierre por inactividad)
@@ -1093,7 +1101,7 @@ async function _updChequear(){
     const r=await fetch('version.json?cb='+Date.now(),{cache:'no-store'});
     if(!r.ok) return;
     const j=await r.json();
-    if(j && j.version && j.version!==APP_VERSION){
+    if(j && j.version && _updEsMasNueva(j.version)){
       if(!_updNuevaVersion) _updDesde=Date.now();
       _updNuevaVersion=j.version;
       _updTick();
@@ -1107,7 +1115,7 @@ function _updEscucharFirebase(){
       return setTimeout(_updEscucharFirebase,2000);
     }
     window._fbListen('appVersion',(v)=>{
-      if(v && typeof v==='string' && v!==APP_VERSION){
+      if(v && typeof v==='string' && _updEsMasNueva(v)){
         if(!_updNuevaVersion) _updDesde=Date.now();
         _updNuevaVersion=v;
         _updTick();
