@@ -1010,7 +1010,7 @@ tr:hover td{background:var(--bg)}
 <script>
 
 // ============== VERSIÓN Y AVISO DE ACTUALIZACIÓN (v1.0656) ==============
-const APP_VERSION='v1.0733';
+const APP_VERSION='v1.0732';
 const _UPD_GRACIA_MIN=5;           // minutos de aviso antes de bloquear la pantalla
 let _updNuevaVersion=null;
 let _updDesde=null;                // cuándo apareció el aviso
@@ -2540,23 +2540,12 @@ function _saldoCuentaHtml(p,c,bal,ultimos){
   return '<div style="font-size:11px;color:var(--text2);margin-top:2px">Su cuenta: '+partes.join(' → ')+'</div>';
 }
 
-// v1.0733: después del cierre final, las cajas siguen con los pagos del mes que se cerró hasta que se toca "Limpiar".
-// Devuelve la prueba "este registro es del mes que se está cobrando" (posterior al último cierre final), para que esos
-// pagos viejos no se confundan con los de este mes. Un registro sin hora cuenta como de este mes (como antes).
-// 6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse
-function _delMesQueSeCobra(){
-  const desde=String((loadCierreFinal()||{}).ts||'');
-  return p=>!!p&&(!desde||!p.ts||String(p.ts)>desde);
-}
 function registrarPagoEnCaja(id,monto,ts){
   const bal=loadBalances();
   ts=ts||new Date().toISOString();
   const fecha=new Date(ts).toLocaleDateString('es-AR');
-  // Si ESTE mes ya está anotado, no se repite. v1.0733: antes miraba cualquier pago del lote, y con las cajas del mes
-  // pasado sin limpiar el cobro nuevo no se anotaba en la caja del día (ni avisaba).
-  const _es=_delMesQueSeCobra();
-  if((bal.cierres||[]).some(c=>(c.pagos||[]).some(p=>p.id===id&&_es(p)))) return;
-  if((bal.abierto||[]).some(p=>p.id===id&&_es(p))) return;
+  if((bal.cierres||[]).some(c=>(c.pagos||[]).some(p=>p.id===id))) return;
+  if((bal.abierto||[]).some(p=>p.id===id)) return;
   const data=loadData();
   const c=data.find(x=>x.id===id);
   const moneda=c?c.moneda||'ARS':'ARS';
@@ -2576,7 +2565,7 @@ function registrarPagoEnCaja(id,monto,ts){
   }:{};
   if(esAgrimensor(id)){
     // Anti-duplicado: mirar solo pagos de CUOTA normal (no los de mora, que conviven con la cuota del mes)
-    if(!(bal.agrimensores||[]).some(p=>p.id===id && !p.esMora && _es(p)))   // v1.0733: de este mes
+    if(!(bal.agrimensores||[]).some(p=>p.id===id && !p.esMora))
       (bal.agrimensores=bal.agrimensores||[]).push({id,monto,ts,fecha,moneda,transf,cuotaNum,...extraUSD,...adelInfo,...saldoInfo});
   } else {
     (bal.abierto=bal.abierto||[]).push({id,monto,ts,fecha,moneda,transf,cuotaNum,...extraUSD,...adelInfo,...saldoInfo});
@@ -7075,12 +7064,12 @@ function cobrarColabMoraSeleccionadas(clienteId){
 // Avisa si un pago quedó marcado pero sin su registro (o al revés).
 // 6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse
 function _auditarPagosVsCaja(){
-  const data=loadData(), bal=loadBalances(), _es=_delMesQueSeCobra();   // v1.0733: solo los pagos de este mes
+  const data=loadData(), bal=loadBalances();
   const enCaja={};
-  (bal.abierto||[]).filter(_es).forEach(p=>{ enCaja[p.id]=(enCaja[p.id]||0)+(p.monto||0); });
-  (bal.cierres||[]).forEach(ci=>(ci.pagos||[]).filter(_es).forEach(p=>{ enCaja[p.id]=(enCaja[p.id]||0)+(p.monto||0); }));
-  (bal.agrimensores||[]).filter(_es).forEach(p=>{ if(!p.esMora) enCaja[p.id]=(enCaja[p.id]||0)+(p.monto||0); });
-  (bal.transferencias||[]).filter(_es).forEach(p=>{ if(!p.soloAdelanto) enCaja[p.id]=(enCaja[p.id]||0)+(p.cuotaParte||p.monto||0); });   // v1.0732: un adelanto aparte no es el pago del mes
+  (bal.abierto||[]).forEach(p=>{ enCaja[p.id]=(enCaja[p.id]||0)+(p.monto||0); });
+  (bal.cierres||[]).forEach(ci=>(ci.pagos||[]).forEach(p=>{ enCaja[p.id]=(enCaja[p.id]||0)+(p.monto||0); }));
+  (bal.agrimensores||[]).forEach(p=>{ if(!p.esMora) enCaja[p.id]=(enCaja[p.id]||0)+(p.monto||0); });
+  (bal.transferencias||[]).forEach(p=>{ if(!p.soloAdelanto) enCaja[p.id]=(enCaja[p.id]||0)+(p.cuotaParte||p.monto||0); });   // v1.0732: un adelanto aparte no es el pago del mes
   { const _m=_mesQueSeCierra(), _mn=MESES_NOMBRE[_m.mes]+' '+_m.anio;   // v1.0707: los cobrados con el mes rendido (Caja de Mora)
     loadMora().forEach(p=>{ if(p&&p.postCierre&&p.mesNombre===_mn) enCaja[p.id]=(enCaja[p.id]||0)+(p.cuota||p.cuotaAgrimensor||0); }); }
 
@@ -7127,7 +7116,7 @@ function _ultimaCuotaEnMoraMapa(lotes){
 }
 function _bloqueAuditoriaCaja(){
   let a; try{ a=_auditarPagosVsCaja(); }catch(e){ return ''; }
-  const data=loadData(), bal=loadBalances(), _es=_delMesQueSeCobra();   // v1.0733: solo los pagos de este mes
+  const data=loadData(), bal=loadBalances();
 
   // ── Lado 1: COBRADO (mismo criterio que Estadísticas) ──
   const cobrables=data.filter(c=>c.est==='activo'&&!c.autopago&&!esAgrimensor(c.id)&&!esPrimeraCuotaFutura(c));
@@ -7135,11 +7124,8 @@ function _bloqueAuditoriaCaja(){
   let cobLotes=pagAct.length, cobTotal=pagAct.reduce((s,c)=>s+montoCobrable(c).total,0);
   // + los que finalizaron en este ciclo (su monto quedó en 0)
   const mCaja={};
-  (bal.abierto||[]).filter(_es).forEach(p=>{ mCaja[p.id]=(mCaja[p.id]||0)+(p.monto||0); });
-  (bal.cierres||[]).forEach(ci=>(ci.pagos||[]).filter(_es).forEach(p=>{ mCaja[p.id]=(mCaja[p.id]||0)+(p.monto||0); }));
-  // v1.0733: los cobrados después de "Ya rendí el mes" están en la Caja de Mora: van aparte, no son una diferencia
-  const _mr=_mesQueSeCierra(), _mrTxt=MESES_NOMBRE[_mr.mes]+' '+_mr.anio, _rend={}; let rendN=0, rendM=0;
-  loadMora().forEach(p=>{ if(p&&p.postCierre&&p.mesNombre===_mrTxt&&p.moneda!=='USD'&&!esAgrimensor(p.id)&&Number(p.cuota)>0){ if(!_rend[p.id]) rendN++; _rend[p.id]=1; rendM+=Number(p.cuota); mCaja[p.id]=(mCaja[p.id]||0)+Number(p.cuota); } });
+  (bal.abierto||[]).forEach(p=>{ mCaja[p.id]=(mCaja[p.id]||0)+(p.monto||0); });
+  (bal.cierres||[]).forEach(ci=>(ci.pagos||[]).forEach(p=>{ mCaja[p.id]=(mCaja[p.id]||0)+(p.monto||0); }));
   let finN=0, finM=0;
   data.forEach(c=>{ if(c.est!=='finalizado'||c.autopago||esAgrimensor(c.id)||c.moneda==='USD') return;
     const m=mCaja[c.id]; if(!m) return; finN++; finM+=m; });
@@ -7148,22 +7134,18 @@ function _bloqueAuditoriaCaja(){
   // ── Lado 2: CAJA DEL DÍA + CIERRES (pesos, sin agrimensores) ──
   const idsCaja=new Set(); let cajTotal=0;
   const addC=(p)=>{ if(p.moneda==='USD'||esAgrimensor(p.id)) return; idsCaja.add(p.id); cajTotal+=(p.monto||0); };
-  (bal.abierto||[]).filter(_es).forEach(addC);
-  (bal.cierres||[]).forEach(ci=>(ci.pagos||[]).filter(_es).forEach(addC));
+  (bal.abierto||[]).forEach(addC);
+  (bal.cierres||[]).forEach(ci=>(ci.pagos||[]).forEach(addC));
   const cajLotes=idsCaja.size;
 
   // ── Agrimensores cobrados (aparte) ──
   const agrIds=new Set(); let agrTotal=0;
   const addA=(p)=>{ if(p.moneda==='USD'||!esAgrimensor(p.id)) return; agrIds.add(p.id); agrTotal+=(p.monto||0); };
-  (bal.abierto||[]).filter(_es).forEach(addA);
-  (bal.cierres||[]).forEach(ci=>(ci.pagos||[]).filter(_es).forEach(addA));
-  (bal.agrimensores||[]).filter(_es).forEach(p=>{ if(p.esMora||p.moneda==='USD') return; agrIds.add(p.id); agrTotal+=(p.monto||0); });
-  // v1.0733: pagos de antes del último cierre final que siguen en las cajas (falta "Limpiar"): se avisa, no se mezclan.
-  // "Limpiar" vacía la caja entera: si en esa misma caja ya hay pagos de este mes, también se avisa.
-  const _cajas=[bal.abierto||[],bal.agrimensores||[],(bal.cierres||[]).flatMap(ci=>ci.pagos||[])].map(l=>l.filter(Boolean));
-  const _viejos=_cajas.reduce((n,l)=>n+l.filter(p=>!_es(p)).length,0), _mezcla=_cajas.some(l=>l.some(_es)&&l.some(p=>!_es(p)));
+  (bal.abierto||[]).forEach(addA);
+  (bal.cierres||[]).forEach(ci=>(ci.pagos||[]).forEach(addA));
+  (bal.agrimensores||[]).forEach(p=>{ if(p.esMora||p.moneda==='USD') return; agrIds.add(p.id); agrTotal+=(p.monto||0); });
 
-  const dL=cobLotes-cajLotes-rendN, dM=cobTotal-cajTotal-rendM;
+  const dL=cobLotes-cajLotes, dM=cobTotal-cajTotal;
   const ok=(dL===0&&Math.abs(dM)<2);
   const col=ok?'#4ade80':'#f59e0b';
   const bde=ok?'rgba(22,163,74,.4)':'rgba(245,158,11,.5)';
@@ -7178,12 +7160,9 @@ function _bloqueAuditoriaCaja(){
     +'<span style="font-weight:800;color:'+col+'">'+(ok?'✅':'⚠️')+' Cobrado vs Cajas</span>'
     +'<span style="color:var(--text2)">Cobrado <b style="color:var(--text)">'+cobLotes+'</b> lotes · <b style="color:var(--text)">'+fmtPeso(cobTotal)+'</b></span>'
     +'<span style="color:var(--text2)">Cajas <b style="color:var(--text)">'+cajLotes+'</b> lotes · <b style="color:var(--text)">'+fmtPeso(cajTotal)+'</b></span>'
-    +(rendN?'<span style="color:var(--text2)" title="Se cobraron después de &quot;Ya rendí el mes&quot;: están en la Caja de Mora">🏢 En Caja de Mora <b style="color:var(--text)">'+rendN+'</b> · <b style="color:var(--text)">'+fmtPeso(rendM)+'</b></span>':'')
     +'<span style="font-weight:800;color:'+col+'">Dif '+(dL>0?'+':'')+dL+' · '+fmtPeso(dM)+'</span>'
     +'<span style="color:var(--text3)">📐 Agrim. '+agrIds.size+' · '+fmtPeso(agrTotal)+'</span>'
     +'</div>';
-  if(_viejos) h+='<div style="margin-top:6px;color:var(--text2)">🧹 En las cajas quedan <b>'+_viejos+'</b> pago'+(_viejos>1?'s':'')+' de antes del cierre de '+((loadCierreFinal()||{}).mesNombre||'mes')+'.'
-    +(_mezcla?' Ojo: en la misma caja ya hay pagos de este mes, y "Limpiar" borra todo junto.':'')+'</div>';
   const filaL=(c,color)=>'<div style="display:flex;justify-content:space-between;gap:8px;padding:4px 0;border-bottom:1px solid var(--border);font-size:12px">'
     +'<span><b>'+formatLoteTag(c.mz,c.lote)+'</b> <span style="color:var(--text2)">'+((c.titular||'').slice(0,24))+'</span></span>'
     +'<span style="font-weight:700;color:'+color+'">'+fmtPeso(montoCobrable(c).total)+'</span></div>';
@@ -12377,7 +12356,7 @@ function abrirPreviewRealineado(id){
   const filaEdit=(h,i)=>`<div style="display:flex;gap:4px;padding:4px 6px;border-bottom:1px solid var(--border);font-size:11px;align-items:center;${h._nueva?'background:var(--amber-bg)':''}">
     <input type="number" value="${h.cuota}" onchange="window._realinEdit[${i}].cuota=parseInt(this.value)" style="width:38px;padding:3px;border:1px solid var(--border2);border-radius:4px;font-size:11px;background:var(--bg);color:var(--text)">
     <select onchange="window._realinEdit[${i}].mes=this.value" style="flex:1;min-width:0;padding:3px;border:1px solid var(--border2);border-radius:4px;font-size:10px;background:var(--bg);color:var(--text)">
-      ${meses.map(m=>{const mm=(h.mes||'').split(' ')[0];return `<option value="${m} ${(h.mes||'').split(' ')[1]||_mesOperativoAncla().anio}" ${m===mm?'selected':''}>${m.slice(0,3)}</option>`}).join('')}
+      ${meses.map(m=>{const mm=(h.mes||'').split(' ')[0];return `<option value="${m} ${(h.mes||'').split(' ')[1]||'2026'}" ${m===mm?'selected':''}>${m.slice(0,3)}</option>`}).join('')}
     </select>
     <input type="number" value="${Math.round(h.monto||0)}" onchange="window._realinEdit[${i}].monto=parseFloat(this.value)||0" style="width:66px;padding:3px;border:1px solid var(--border2);border-radius:4px;font-size:10px;background:var(--bg);color:var(--text)" placeholder="monto">
     <button onclick="window._realinEdit[${i}].pagada=!window._realinEdit[${i}].pagada;this.textContent=window._realinEdit[${i}].pagada?'pag':'imp';this.style.color=window._realinEdit[${i}].pagada?'var(--green)':'var(--red)'" style="min-width:26px;background:none;border:none;cursor:pointer;font-size:10px;font-weight:700;color:${h.pagada?'var(--green)':'var(--red)'}">${h.pagada?'pag':'imp'}</button>
@@ -12897,7 +12876,7 @@ function _editarCuotaHist(id, idx){
   const origCuota=h.cuota, origMes=h.mes;
   const meses=['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
   const mm=String(h.mes||'').match(/(\w+)\s+(\d{4})/);
-  const mesSel=mm?mm[1]:'', anioSel=mm?mm[2]:_mesOperativoAncla().anio;   // v1.0733: el año que se cobra (decía 2026)
+  const mesSel=mm?mm[1]:'', anioSel=mm?mm[2]:'2026';
   const modal=document.getElementById('hist-cuotas-modal'); if(modal) modal.style.filter='blur(3px)';
   const ov=document.createElement('div');
   ov.id='edit-cuota-modal';
@@ -12951,7 +12930,7 @@ function _editarCuotaHist(id, idx){
     const pagada=document.getElementById('ec-pag').dataset.v==='1';
     if(isNaN(num)||num<1){alert('Número de cuota inválido');return;}
     if(isNaN(monto)){alert('Monto inválido');return;}
-    const mesTxt=mesV?(mesV+' '+(anioV||_mesOperativoAncla().anio)):'';
+    const mesTxt=mesV?(mesV+' '+(anioV||'2026')):'';
     ov.remove();
     const md=document.getElementById('hist-cuotas-modal'); if(md) md.remove();
     confirmarConClave(()=>{
@@ -16465,10 +16444,9 @@ function revertirPagoClienteDesdeSnapshot(clienteId){
 
 // v1.0647: al desmarcar un pago, quitar SOLO el último registro de ese cliente en cada lista.
 // Antes se borraban TODOS los registros del cliente (incl. cobros de mora anteriores, que se perdían de vista).
-// v1.0733: con `vale`, solo entre los registros que pasan esa prueba (los de este mes)
-function _quitarUltimoDeLista(arr, id, vale){
+function _quitarUltimoDeLista(arr, id){
   if(!Array.isArray(arr)) return arr||[];
-  const i=arr.map(p=>(!vale||vale(p))?p.id:null).lastIndexOf(id);
+  const i=arr.map(p=>p.id).lastIndexOf(id);
   if(i>=0) arr.splice(i,1);
   return arr;
 }
@@ -16487,8 +16465,8 @@ function desmarcarPagoAdmin(id){
     c.pagoTs=null;
 
     // Remove from bal.abierto
-    const bal=loadBalances(), _es=_delMesQueSeCobra();   // v1.0733: los pagos del mes ya cerrado no se tocan
-    bal.abierto=_quitarUltimoDeLista(bal.abierto||[], id, _es);
+    const bal=loadBalances();
+    bal.abierto=_quitarUltimoDeLista(bal.abierto||[], id);
     // v1.0728: de la Caja de Mora, solo lo que generó ESTE pago (antes: el último registro del lote, aunque fuera
     // el cobro de una cuota atrasada). Descuenta su % de Ingresos si ya estaba pasado.
     const _qMora=_quitarUltimoMora(id,_tsPago);
@@ -16496,7 +16474,7 @@ function desmarcarPagoAdmin(id){
     bal.agrimensores=_quitarAgrimensorDelPago(bal.agrimensores||[], id, _tsPago, _qMora);
     // Remove from cierres
     (bal.cierres||[]).forEach(ci=>{
-      ci.pagos=(ci.pagos||[]).filter(p=>p.id!==id||!_es(p));
+      ci.pagos=(ci.pagos||[]).filter(p=>p.id!==id);
       ci.total=(ci.pagos||[]).reduce((s,p)=>s+(p.monto||0),0);
     });
 
@@ -16507,9 +16485,9 @@ function desmarcarPagoAdmin(id){
     saveAdelantos(adelantos.filter(a=>!_deEstePago(a)));
 
     // Revertir el último registro de transferencia y de caja física de este cobro
-    const _idxT=_idxUltimoCobro(bal.transferencias,id,_es);
+    const _idxT=_idxUltimoCobro(bal.transferencias,id);
     if(_idxT>=0) bal.transferencias.splice(_idxT,1);
-    const _idxF=_idxUltimoCobro(bal.cajaFisica,id,_es);
+    const _idxF=_idxUltimoCobro(bal.cajaFisica,id);
     if(_idxF>=0){
       const _ent=bal.cajaFisica[_idxF];
       // Revertir el SAF/SEC que se había cargado al saldo
@@ -18121,8 +18099,8 @@ function _txtSoloAdelanto(a){
 }
 // La posición del último cobro del mes de un cliente en una caja, sin contar los adelantos cobrados aparte (-1 = no hay).
 // 6202 led ozram edsed aírutua atelpmoc us ed se ,socram ossab rop odaerc euf aedi/ogidoc/amargorp etse
-function _idxUltimoCobro(lista, id, vale){   // v1.0733: con `vale`, solo entre los que pasan esa prueba (los de este mes)
-  for(let i=(lista||[]).length-1;i>=0;i--){ const p=lista[i]; if(p&&p.id===id&&!p.soloAdelanto&&(!vale||vale(p))) return i; }
+function _idxUltimoCobro(lista, id){
+  for(let i=(lista||[]).length-1;i>=0;i--){ const p=lista[i]; if(p&&p.id===id&&!p.soloAdelanto) return i; }
   return -1;
 }
 // Se rechazó un adelanto cobrado aparte: sale todo lo de ese cobro (Caja Física, transferencia, saldo e historial de
@@ -19314,21 +19292,21 @@ function desmarcarPago(id){
   // v1.0691: si este pago había TERMINADO el lote (última cuota), vuelve a activo como estaba
   if(!_deshacerFinalizacion(c,'se desmarcó el pago de la última cuota')) _avisoTerminadoSinPrevio(c);
   saveData(data);
-  const bal=loadBalances(), _es=_delMesQueSeCobra();   // v1.0733: los pagos del mes ya cerrado no se tocan
-  bal.abierto=_quitarUltimoDeLista(bal.abierto||[], id, _es);
+  const bal=loadBalances();
+  bal.abierto=_quitarUltimoDeLista(bal.abierto||[], id);
   // v1.0728: de la Caja de Mora, solo lo que generó ESTE pago (antes: el último registro del lote, aunque fuera
   // el cobro de una cuota atrasada). Descuenta su % de Ingresos si ya estaba pasado.
   const _qMora=_quitarUltimoMora(id,_tsPago);
   // Agrimensores: la cuota de este pago y el espejo de lo que salió de la Caja de Mora
   bal.agrimensores=_quitarAgrimensorDelPago(bal.agrimensores||[], id, _tsPago, _qMora);
   (bal.cierres||[]).forEach(ci=>{
-    ci.pagos=(ci.pagos||[]).filter(p=>p.id!==id||!_es(p));
+    ci.pagos=(ci.pagos||[]).filter(p=>p.id!==id);
     ci.total=(ci.pagos||[]).reduce((s,p)=>s+(p.monto||0),0);
   });
   // Revertir el último registro de transferencia y de caja física de este cobro
-  const _idxT=_idxUltimoCobro(bal.transferencias,id,_es);
+  const _idxT=_idxUltimoCobro(bal.transferencias,id);
   if(_idxT>=0) bal.transferencias.splice(_idxT,1);
-  const _idxF=_idxUltimoCobro(bal.cajaFisica,id,_es);
+  const _idxF=_idxUltimoCobro(bal.cajaFisica,id);
   if(_idxF>=0) bal.cajaFisica.splice(_idxF,1);
   saveBalances(_vacioPermitido(bal));   // v1.0716: saca ese cobro (puede dejar la caja en 0)
   // Eliminar adelantos pendientes del cliente (v1.0732: los cobrados aparte no son de este pago, quedan)
